@@ -2,7 +2,7 @@
 
 Backend service for the RentAja student-housing marketplace.
 
-This repository holds the **API and backend implementation**. The product docs and frontend live in the main repo: [javesonfrancoisliu/ILMUcode-Jom-Bina-Hackathon](https://github.com/javesonfrancoisliu/ILMUcode-Jom-Bina-Hackathon).
+This repository holds the **API and backend implementation**. The product docs and frontend live in [javesonfrancoisliu/ILMUcode-Jom-Bina-Hackathon-Frontend](https://github.com/javesonfrancoisliu/ILMUcode-Jom-Bina-Hackathon-Frontend).
 
 ## Documentation
 
@@ -32,6 +32,14 @@ uvicorn app.main:app --reload --port 8000
 ```
 
 API docs: <http://localhost:8000/docs>
+
+## Quality checks
+
+```bash
+ruff check .
+mypy app tests
+pytest -q
+```
 
 ## Rules
 
