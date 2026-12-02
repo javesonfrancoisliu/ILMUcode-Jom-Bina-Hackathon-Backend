@@ -25,10 +25,11 @@ class Settings(BaseSettings):
             raw = value.strip()
             if not raw:
                 return []
-            if raw.startswith("["):
+            if raw.startswith(("[", "{")):
                 parsed = json.loads(raw)
-                if isinstance(parsed, list):
-                    return [str(item).strip() for item in parsed if str(item).strip()]
+                if not isinstance(parsed, list):
+                    raise ValueError("Invalid cors_origins JSON array")
+                return [str(item).strip() for item in parsed if str(item).strip()]
             return [item.strip() for item in raw.split(",") if item.strip()]
         raise ValueError("Invalid cors_origins value")
 

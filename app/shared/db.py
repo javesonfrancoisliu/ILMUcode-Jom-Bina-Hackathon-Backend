@@ -1,5 +1,4 @@
 from collections.abc import AsyncIterator
-from typing import cast
 
 from fastapi import Request
 from sqlalchemy.ext.asyncio import (
@@ -19,9 +18,8 @@ def create_engine_and_sessionmaker(
 
 
 async def get_db(request: Request) -> AsyncIterator[AsyncSession]:
-    session_maker = cast(
-        async_sessionmaker[AsyncSession],
-        request.app.state.session_maker,
-    )
+    session_maker = getattr(request.app.state, "session_maker", None)
+    if not isinstance(session_maker, async_sessionmaker):
+        raise RuntimeError("Database session maker is not initialized")
     async with session_maker() as session:
         yield session

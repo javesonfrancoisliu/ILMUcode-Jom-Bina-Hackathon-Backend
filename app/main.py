@@ -1,7 +1,7 @@
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.features.health import health_router, stats_router
@@ -9,10 +9,32 @@ from app.shared import (
     Settings,
     configure_logging,
     create_engine_and_sessionmaker,
+    error_response,
     get_settings,
     register_exception_handlers,
     register_trace_middleware,
 )
+
+
+def _register_origin_allowlist_middleware(
+    app: FastAPI,
+    allowed_origins: set[str],
+) -> None:
+    @app.middleware("http")
+    async def origin_allowlist_middleware(
+        request: Request,
+        call_next: Callable[[Request], Awaitable[Response]],
+    ) -> Response:
+        origin = request.headers.get("origin")
+        if origin is not None and origin not in allowed_origins:
+            return error_response(
+                request=request,
+                status_code=403,
+                code="FORBIDDEN",
+                message="Origin not in allowlist.",
+                details={"origin": origin},
+            )
+        return await call_next(request)
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -24,8 +46,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         engine, session_maker = create_engine_and_sessionmaker(resolved.database_url)
         application.state.engine = engine
         application.state.session_maker = session_maker
-        yield
-        await engine.dispose()
+        try:
+            yield
+        finally:
+            await engine.dispose()
 
     application = FastAPI(title="RentAja API", version="0.1.0", lifespan=lifespan)
     application.add_middleware(
@@ -36,6 +60,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         allow_headers=["Authorization", "Content-Type", "Idempotency-Key"],
         expose_headers=["X-Trace-Id"],
     )
+    _register_origin_allowlist_middleware(application, set(resolved.cors_origins))
     register_trace_middleware(application)
     register_exception_handlers(application)
     application.include_router(health_router)

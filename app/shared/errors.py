@@ -1,4 +1,6 @@
+import structlog
 from fastapi import FastAPI, Request
+from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -16,6 +18,8 @@ HTTP_STATUS_CODES: dict[int, str] = {
     429: "RATE_LIMITED",
 }
 
+error_logger = structlog.get_logger("rentaja.errors")
+
 
 class AppError(Exception):
     def __init__(
@@ -32,14 +36,17 @@ class AppError(Exception):
         super().__init__(message)
 
 
-def _error_response(
+def error_response(
     request: Request,
     status_code: int,
     code: str,
     message: str,
     details: dict[str, object] | None = None,
+    extra_headers: dict[str, str] | None = None,
 ) -> JSONResponse:
     trace_id = get_trace_id(request)
+    headers = dict(extra_headers) if extra_headers else {}
+    headers["X-Trace-Id"] = trace_id
     return JSONResponse(
         status_code=status_code,
         content={
@@ -48,14 +55,14 @@ def _error_response(
             "details": details,
             "trace_id": trace_id,
         },
-        headers={"X-Trace-Id": trace_id},
+        headers=headers,
     )
 
 
 def register_exception_handlers(app: FastAPI) -> None:
     @app.exception_handler(AppError)
     async def handle_app_error(request: Request, exc: AppError) -> JSONResponse:
-        return _error_response(
+        return error_response(
             request=request,
             status_code=exc.status_code,
             code=exc.code,
@@ -68,12 +75,12 @@ def register_exception_handlers(app: FastAPI) -> None:
         request: Request,
         exc: RequestValidationError,
     ) -> JSONResponse:
-        return _error_response(
+        return error_response(
             request=request,
             status_code=422,
             code="VALIDATION_ERROR",
             message="Request validation failed.",
-            details={"errors": exc.errors()},
+            details={"errors": jsonable_encoder(exc.errors())},
         )
 
     @app.exception_handler(StarletteHTTPException)
@@ -82,17 +89,26 @@ def register_exception_handlers(app: FastAPI) -> None:
         exc: StarletteHTTPException,
     ) -> JSONResponse:
         code = HTTP_STATUS_CODES.get(exc.status_code, "HTTP_ERROR")
-        return _error_response(
+        return error_response(
             request=request,
             status_code=exc.status_code,
             code=code,
             message=str(exc.detail),
             details=None,
+            extra_headers=dict(exc.headers) if exc.headers else None,
         )
 
     @app.exception_handler(Exception)
     async def handle_unexpected_error(request: Request, exc: Exception) -> JSONResponse:
-        return _error_response(
+        trace_id = get_trace_id(request)
+        error_logger.exception(
+            "unhandled_exception",
+            trace_id=trace_id,
+            method=request.method,
+            path=request.url.path,
+            exc_info=exc,
+        )
+        return error_response(
             request=request,
             status_code=500,
             code="INTERNAL_ERROR",
