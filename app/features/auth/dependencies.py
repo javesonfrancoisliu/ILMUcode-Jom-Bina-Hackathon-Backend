@@ -8,16 +8,9 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.features.auth.jwks import verify_clerk_token
-from app.shared import AppError, Settings, User, UserRole, get_settings, uuid7
+from app.shared import AppError, Settings, User, UserRole, get_app_settings, uuid7
 
 auth_dep_logger = structlog.get_logger("rentaja.auth")
-
-
-def get_app_settings(request: Request) -> Settings:
-    state_settings = getattr(request.app.state, "settings", None)
-    if isinstance(state_settings, Settings):
-        return state_settings
-    return get_settings()
 
 
 def _get_session_maker(request: Request) -> async_sessionmaker[AsyncSession]:
