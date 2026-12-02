@@ -157,7 +157,7 @@ Everything not on this path is **stretch**. Build the path first; decorate only 
 
 | When | Checkpoint | Owner | Pass condition |
 |---|---|---|---|
-| Day 1, 10:00 | Contract freeze | P1 | Endpoint list + payloads posted in the repo (`docs/api.md` or OpenAPI) |
+| Day 1, 10:00 | Contract freeze | P1 | Endpoint list + payloads posted in the repo (`docs/RentAja-Tech-and-Wireframes.md` §6 or the generated OpenAPI) |
 | Day 1, 18:00 | First deploy smoke test | P1 | Web → API call succeeds cross-origin |
 | Day 2, 13:00 | Rules-only match demo | P2 | 3 bundles render in Match Studio without AI |
 | Day 2, 17:00 | Full path on staging | All | Student → contact → agent → quote, no console errors |
