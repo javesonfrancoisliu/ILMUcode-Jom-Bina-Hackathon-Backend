@@ -288,3 +288,32 @@ def test_settings_cors_variants_and_validation() -> None:
     with pytest.raises(ValueError):
         Settings(cors_origins=cast(list[str], 123))
     assert isinstance(get_settings(), Settings)
+
+
+async def test_openapi_exposes_all_p1_endpoints() -> None:
+    app = create_app()
+    async with AsyncClient(
+        transport=ASGITransport(app=app),
+        base_url="http://test",
+    ) as client:
+        response = await client.get("/openapi.json")
+    assert response.status_code == 200
+    paths = set(response.json()["paths"].keys())
+    expected_paths = {
+        "/healthz",
+        "/api/v1/stats/public",
+        "/api/v1/me",
+        "/api/v1/units",
+        "/api/v1/units/{unit_id}",
+        "/api/v1/properties",
+        "/api/v1/units/{unit_id}/photos",
+        "/api/v1/units/{unit_id}/publish",
+        "/api/v1/agent/units",
+        "/api/v1/agent/dashboard",
+        "/api/v1/admin/verifications",
+        "/api/v1/admin/verifications/{agent_user_id}",
+        "/api/v1/admin/listings",
+        "/api/v1/admin/listings/{unit_id}",
+        "/api/v1/billing/plan",
+    }
+    assert expected_paths.issubset(paths)
