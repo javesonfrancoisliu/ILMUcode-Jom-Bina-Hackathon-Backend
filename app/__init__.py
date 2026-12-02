@@ -1,0 +1,1 @@
+"""RentAja backend application package."""

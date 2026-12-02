@@ -1,0 +1,154 @@
+"""Deterministic rubric + rules-only fallback tests (no database needed)."""
+
+from __future__ import annotations
+
+from datetime import date
+
+from app.services.matching.scoring import (
+    amenities_score,
+    band_for,
+    budget_score,
+    commute_km,
+    commute_score,
+    fallback_bundles,
+    rank_roommates,
+    rank_units,
+    roommate_fit,
+    unit_fit,
+    unit_passes_filters,
+)
+from tests.helpers import make_profile, make_roommate, make_unit, roommate_set, unit_set
+
+
+def test_hard_filters_exclude_over_budget_late_long_lease_and_wrong_gender() -> None:
+    profile = make_profile()
+    ranked = rank_units(profile, unit_set(), limit=8)
+    ids = {u.unit_id for u in ranked}
+
+    assert "un_close" in ids
+    assert "un_cheap" in ids
+    assert "un_far" in ids  # gender any, within budget/date/lease
+    assert "un_over_budget" not in ids
+    assert "un_late" not in ids
+    assert "un_long_lease" not in ids
+    assert "un_male" not in ids
+
+
+def test_hard_filter_respects_unknown_gender() -> None:
+    profile = make_profile(prefs=make_profile().prefs.model_copy(update={"gender": None}))
+    ids = {u.unit_id for u in rank_units(profile, unit_set(), 8)}
+    assert "un_male" in ids
+
+
+def test_budget_score_rewards_headroom_and_zero_over_budget() -> None:
+    profile = make_profile()
+    cheap = make_unit("un_cheap", rent_sen=48000)
+    at_limit = make_unit("un_at_limit", rent_sen=90000)
+    over = make_unit("un_over", rent_sen=95000)
+
+    assert budget_score(profile, cheap) == 100
+    assert 70 <= budget_score(profile, at_limit) < 100
+    assert budget_score(profile, over) == 0
+
+
+def test_commute_is_near_for_sunway_and_far_for_puchong() -> None:
+    profile = make_profile()
+    near = make_unit("un_near")
+    far = make_unit("un_far", lat=3.0300, lng=101.6200)
+
+    assert commute_km(profile, near) is not None
+    assert commute_score(profile, near) > commute_score(profile, far)
+
+
+def test_amenities_score_uses_preferred_overlap() -> None:
+    profile = make_profile()
+    full = make_unit("un_full")
+    partial = make_unit("un_partial", amenities=["wifi"])
+    none_needed = make_profile(prefs=make_profile().prefs.model_copy(update={"amenities": []}))
+
+    assert amenities_score(profile, full) == 100
+    assert amenities_score(profile, partial) < 100
+    assert amenities_score(none_needed, partial) == 70
+
+
+def test_unit_fit_breakdown_shape_and_bounds() -> None:
+    fit, breakdown = unit_fit(make_profile(), make_unit())
+    assert set(breakdown) == {"budget", "commute", "amenities", "lease", "trust"}
+    assert 0 <= fit <= 100
+    assert all(0 <= value <= 100 for value in breakdown.values())
+
+
+def test_roommate_hard_filters() -> None:
+    profile = make_profile()
+    ids = {r.student_id for r in rank_roommates(profile, roommate_set(), 12)}
+
+    assert "stu_nurul" in ids
+    assert "stu_priya" in ids
+    assert "stu_haziq" in ids
+    assert "stu_other_campus" not in ids
+    assert "stu_aina" not in ids
+
+
+def test_roommate_fit_prefers_similar_lifestyle() -> None:
+    profile = make_profile()
+    similar = make_roommate("stu_nurul")
+    different = make_roommate(
+        "stu_haziq",
+        lease_months=9,
+        prefs=make_roommate().prefs.model_copy(
+            update={"sleep": "late", "cleanliness": 2, "smoking": True, "guests": "often"}
+        ),
+    )
+
+    assert roommate_fit(profile, similar)[0] > roommate_fit(profile, different)[0]
+
+
+def test_rank_limits_are_respected() -> None:
+    profile = make_profile()
+    assert len(rank_units(profile, unit_set(), limit=2)) == 2
+    assert len(rank_roommates(profile, roommate_set(), limit=1)) == 1
+
+
+def test_fallback_bundles_are_safe_sorted_and_bounded() -> None:
+    profile = make_profile()
+    units = rank_units(profile, unit_set(), 8)
+    roommates = rank_roommates(profile, roommate_set(), 12)
+
+    bundles = fallback_bundles(profile, units, roommates, max_bundles=3)
+
+    assert 1 <= len(bundles) <= 3
+    scores = [b["score"] for b in bundles]
+    assert scores == sorted(scores, reverse=True)
+    assert all(b["band"] in {"strong", "good", "stretch"} for b in bundles)
+    assert all(0 <= b["score"] <= 100 for b in bundles)
+    assert all(b["unit_id"] in {u.unit_id for u in units} for b in bundles)
+    known_roommates = {r.student_id for r in roommates}
+    for bundle in bundles:
+        assert set(bundle["roommate_ids"]) <= known_roommates
+        assert len(bundle["roommate_ids"]) <= 2
+        assert "+60" not in bundle["why"]
+        assert "@" not in bundle["why"]
+
+
+def test_fallback_respects_preferred_roommate_gender() -> None:
+    profile = make_profile()  # prefers female roommates
+    units = rank_units(profile, unit_set(), 8)
+    roommates = rank_roommates(profile, roommate_set(), 12)
+
+    bundles = fallback_bundles(profile, units, roommates, max_bundles=3)
+    selected = {rid for bundle in bundles for rid in bundle["roommate_ids"]}
+
+    assert "stu_haziq" not in selected  # male roommate
+
+
+def test_band_thresholds() -> None:
+    assert band_for(80) == "strong"
+    assert band_for(79) == "good"
+    assert band_for(65) == "good"
+    assert band_for(64) == "stretch"
+
+
+def test_unit_passes_filters_accepts_available_before_move_in() -> None:
+    profile = make_profile(move_in_date=date(2027, 2, 1))
+    unit = make_unit("un_early", available_from=date(2027, 1, 1))
+    assert unit_passes_filters(profile, unit) is True

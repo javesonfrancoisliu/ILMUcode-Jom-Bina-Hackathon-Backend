@@ -1,0 +1,130 @@
+"""Fact-check / validation gate tests."""
+
+from __future__ import annotations
+
+from app.services.matching.scoring import fallback_bundles, rank_roommates, rank_units
+from app.services.matching.validation import (
+    claims_missing_amenity,
+    contains_contact,
+    validate_bundles,
+)
+from tests.helpers import make_profile, unit_set, roommate_set
+
+
+def _raw(unit_id: str = "un_close", **overrides) -> dict:
+    data = dict(
+        unit_id=unit_id,
+        roommate_ids=["stu_nurul"],
+        unit_fit=99,
+        roommate_fit=99,
+        score=99,
+        why="Great fit near campus.",
+        tradeoffs=["No covered parking"],
+        verify_next=["Confirm wifi speed"],
+        score_breakdown={"budget": 99},
+    )
+    data.update(overrides)
+    return data
+
+
+def _context():
+    profile = make_profile()
+    units = rank_units(profile, unit_set(), 8)
+    roommates = rank_roommates(profile, roommate_set(), 12)
+    return profile, units, roommates
+
+
+def test_unknown_unit_is_dropped() -> None:
+    profile, units, roommates = _context()
+    bundles, warnings = validate_bundles(profile, units, roommates, [_raw("un_missing")])
+    assert bundles == []
+    assert any("unknown unit" in w for w in warnings)
+
+
+def test_duplicate_units_are_dropped() -> None:
+    profile, units, roommates = _context()
+    bundles, _ = validate_bundles(
+        profile, units, roommates, [_raw("un_close"), _raw("un_close")]
+    )
+    assert len(bundles) == 1
+
+
+def test_scores_are_recomputed_not_trusted() -> None:
+    profile, units, roommates = _context()
+    bundles, _ = validate_bundles(profile, units, roommates, [_raw(score=1, unit_fit=1)])
+    assert bundles[0]["score"] >= 1
+    assert bundles[0]["score_breakdown"] != {"budget": 99}
+    assert set(bundles[0]["score_breakdown"]) == {
+        "budget",
+        "commute",
+        "amenities",
+        "lease",
+        "trust",
+    }
+
+
+def test_contact_details_in_explanation_are_replaced() -> None:
+    profile, units, roommates = _context()
+    bundles, warnings = validate_bundles(
+        profile, units, roommates, [_raw(why="Call the agent at +60123456789 now!")]
+    )
+    assert "+60" not in bundles[0]["why"]
+    assert "@" not in bundles[0]["why"]
+    assert any("unverified explanation" in w for w in warnings)
+
+
+def test_email_in_tradeoffs_is_removed() -> None:
+    profile, units, roommates = _context()
+    bundles, _ = validate_bundles(
+        profile, units, roommates, [_raw(tradeoffs=["Email faizal@example.com"])]
+    )
+    assert all("@" not in item for item in bundles[0]["tradeoffs"])
+
+
+def test_claimed_missing_amenity_replaces_copy() -> None:
+    profile, units, roommates = _context()
+    no_parking = next(u for u in units if u.unit_id == "un_cheap")
+    assert claims_missing_amenity("Free parking included", no_parking) is True
+    bundles, warnings = validate_bundles(
+        profile, units, roommates, [_raw(unit_id="un_cheap", why="Free parking included!")]
+    )
+    assert "parking" not in bundles[0]["why"].lower()
+    assert any("unverified explanation" in w for w in warnings)
+
+
+def test_unknown_roommates_are_dropped() -> None:
+    profile, units, roommates = _context()
+    bundles, _ = validate_bundles(
+        profile, units, roommates, [_raw(roommate_ids=["stu_ghost"])]
+    )
+    assert bundles[0]["roommate_ids"] == []
+
+
+def test_self_is_never_a_roommate() -> None:
+    profile, units, roommates = _context()
+    bundles, _ = validate_bundles(
+        profile, units, roommates, [_raw(roommate_ids=[profile.student_id])]
+    )
+    assert profile.student_id not in bundles[0]["roommate_ids"]
+
+
+def test_max_three_bundles() -> None:
+    profile, units, roommates = _context()
+    raws = [_raw(unit_id) for unit_id in ["un_close", "un_cheap", "un_far", "un_male"]]
+    bundles, _ = validate_bundles(profile, units, roommates, raws, max_bundles=3)
+    assert len(bundles) == 3
+
+
+def test_fallback_bundles_pass_validation_unchanged() -> None:
+    profile, units, roommates = _context()
+    raw = fallback_bundles(profile, units, roommates, 3)
+    validated, warnings = validate_bundles(profile, units, roommates, raw, 3)
+    assert len(validated) == len(raw)
+    assert warnings == []
+
+
+def test_contains_contact_catches_phone_and_email() -> None:
+    assert contains_contact("WhatsApp me at +60 12-345 6789")
+    assert contains_contact("faizal@example.com")
+    assert contains_contact("wa.me/60123")
+    assert not contains_contact("RM680, 12 minutes to campus")

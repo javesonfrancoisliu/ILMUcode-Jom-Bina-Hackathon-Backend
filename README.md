@@ -28,11 +28,35 @@ python -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
 alembic upgrade head
-python -m app.seed
+python -m scripts.seed_demo
 uvicorn app.main:app --reload --port 8000
 ```
 
 API docs: <http://localhost:8000/docs>
+
+## Matching agent (P2)
+
+The matching slice is runnable end-to-end today, independent of the API layer:
+
+```bash
+# one match run for the seeded demo student
+python -m app.services.matching --email aina@student.demo
+
+# tests (no database or network required)
+pytest
+```
+
+Pipeline: `service.run_match` loads the student profile, returns `needs_input` when
+required preferences are missing, hard-filters published units and matchable
+roommates, scores them with the deterministic rubric, then lets DeepSeek rerank
+and explain at most three bundles. Every LLM answer is fact-checked and its
+scores recomputed before `match_runs` / `match_bundles` are written.
+
+- Scores come from `app/services/matching/scoring.py`; the model never sets them.
+- `MATCH_AGENT_ENABLED=false` (or a missing `DEEPSEEK_API_KEY`) skips the LLM and
+  still returns bundles via the deterministic fallback.
+- Bundle `agent` summaries expose name, agency, verified and response time only —
+  never phone, WhatsApp or email. Contact goes through the contact-request flow.
 
 ## Rules
 
