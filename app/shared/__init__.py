@@ -7,11 +7,28 @@ from app.shared.errors import (
     register_exception_handlers,
 )
 from app.shared.logging import configure_logging, get_trace_id, register_trace_middleware
+from app.shared.models import (
+    AgentProfile,
+    Base,
+    Property,
+    StudentProfile,
+    Unit,
+    UnitPhoto,
+    User,
+    uuid7,
+)
 
 __all__ = [
+    "AgentProfile",
     "AppError",
+    "Base",
     "ErrorEnvelope",
+    "Property",
     "Settings",
+    "StudentProfile",
+    "Unit",
+    "UnitPhoto",
+    "User",
     "configure_logging",
     "create_engine_and_sessionmaker",
     "error_response",
@@ -20,4 +37,5 @@ __all__ = [
     "get_trace_id",
     "register_exception_handlers",
     "register_trace_middleware",
+    "uuid7",
 ]
