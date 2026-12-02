@@ -5,10 +5,10 @@ import structlog
 from fastapi import Depends, Header, Request
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.features.auth.jwks import verify_clerk_token
-from app.shared import AppError, Settings, User, UserRole, get_db, get_settings, uuid7
+from app.shared import AppError, Settings, User, UserRole, get_settings, uuid7
 
 auth_dep_logger = structlog.get_logger("rentaja.auth")
 
@@ -18,6 +18,13 @@ def get_app_settings(request: Request) -> Settings:
     if isinstance(state_settings, Settings):
         return state_settings
     return get_settings()
+
+
+def _get_session_maker(request: Request) -> async_sessionmaker[AsyncSession]:
+    session_maker = getattr(request.app.state, "session_maker", None)
+    if not isinstance(session_maker, async_sessionmaker):
+        raise RuntimeError("Database session maker is not initialized")
+    return session_maker
 
 
 def get_bearer_token(
@@ -40,56 +47,61 @@ def get_bearer_token(
 
 
 async def get_current_user(
+    request: Request,
     token: Annotated[str, Depends(get_bearer_token)],
-    db: Annotated[AsyncSession, Depends(get_db)],
     settings: Annotated[Settings, Depends(get_app_settings)],
 ) -> User:
     claims = await verify_clerk_token(token, settings)
-    user = await db.scalar(select(User).where(User.clerk_user_id == claims.sub))
-    if user is None:
-        resolved_email = claims.email or f"{claims.sub}@users.clerk.local"
-        user = User(
-            id=uuid7(),
-            clerk_user_id=claims.sub,
-            role=claims.role,
-            email=resolved_email,
-            status="active",
-        )
-        db.add(user)
-        try:
-            await db.commit()
-            await db.refresh(user)
-        except IntegrityError as exc:
-            await db.rollback()
-            auth_dep_logger.warning("user_upsert_integrity_error", clerk_sub=claims.sub)
-            existing = await db.scalar(select(User).where(User.clerk_user_id == claims.sub))
-            if existing is None:
+    session_maker = _get_session_maker(request)
+    async with session_maker() as auth_db:
+        user = await auth_db.scalar(select(User).where(User.clerk_user_id == claims.sub))
+        if user is None:
+            resolved_email = claims.email or f"{claims.sub}@users.clerk.local"
+            user = User(
+                id=uuid7(),
+                clerk_user_id=claims.sub,
+                role=claims.role,
+                email=resolved_email,
+                status="active",
+            )
+            auth_db.add(user)
+            try:
+                await auth_db.commit()
+                await auth_db.refresh(user)
+            except IntegrityError as exc:
+                await auth_db.rollback()
+                auth_dep_logger.warning("user_upsert_integrity_error", clerk_sub=claims.sub)
+                existing = await auth_db.scalar(
+                    select(User).where(User.clerk_user_id == claims.sub)
+                )
+                if existing is None:
+                    raise AppError(
+                        status_code=409,
+                        code="CONFLICT",
+                        message="Email already registered to another account.",
+                    ) from exc
+                user = existing
+        if user.status != "active":
+            raise AppError(
+                status_code=403,
+                code="FORBIDDEN",
+                message="Account is suspended.",
+            )
+        if claims.email and user.email.endswith("@users.clerk.local"):
+            user.email = claims.email
+            try:
+                await auth_db.commit()
+                await auth_db.refresh(user)
+            except IntegrityError as exc:
+                await auth_db.rollback()
+                auth_dep_logger.warning("user_email_sync_conflict", clerk_sub=claims.sub)
                 raise AppError(
                     status_code=409,
                     code="CONFLICT",
                     message="Email already registered to another account.",
                 ) from exc
-            user = existing
-    elif claims.email and user.email.endswith("@users.clerk.local"):
-        user.email = claims.email
-        try:
-            await db.commit()
-            await db.refresh(user)
-        except IntegrityError as exc:
-            await db.rollback()
-            auth_dep_logger.warning("user_email_sync_conflict", clerk_sub=claims.sub)
-            raise AppError(
-                status_code=409,
-                code="CONFLICT",
-                message="Email already registered to another account.",
-            ) from exc
-    if user.status != "active":
-        raise AppError(
-            status_code=403,
-            code="FORBIDDEN",
-            message="Account is suspended.",
-        )
-    return user
+        auth_db.expunge(user)
+        return user
 
 
 def require_role(

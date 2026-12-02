@@ -10,12 +10,12 @@ from httpx import ASGITransport, AsyncClient
 from jwt import PyJWKClientConnectionError
 from jwt.algorithms import RSAAlgorithm
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
-from app.features.auth import clear_jwks_cache, require_role
+from app.features.auth import clear_jwks_cache, get_current_user, require_role
 from app.main import create_app
 from app.seed import seed_database
-from app.shared import Settings, User
+from app.shared import Settings, User, get_db, uuid7
 
 
 def _generate_rsa_jwk_pair() -> tuple[rsa.RSAPrivateKey, dict[str, object]]:
@@ -112,6 +112,17 @@ async def test_auth_me_jwks_validation_upsert_and_role_guards(
         user: Annotated[User, Depends(require_role("agent", "admin"))],
     ) -> dict[str, str]:
         return {"role": user.role}
+
+    @probe_router.post("/probe-tx")
+    async def probe_tx(
+        user: Annotated[User, Depends(get_current_user)],
+        db: Annotated[AsyncSession, Depends(get_db)],
+    ) -> dict[str, object]:
+        had_tx_before = db.in_transaction()
+        async with db.begin():
+            row = await db.scalar(select(User).where(User.id == user.id))
+            assert row is not None
+        return {"had_tx_before": had_tx_before, "user_id": str(user.id)}
 
     app.include_router(probe_router, prefix="/api/v1")
 
@@ -227,6 +238,16 @@ async def test_auth_me_jwks_validation_upsert_and_role_guards(
             "/api/v1/probe-staff",
             headers={"Authorization": f"Bearer {admin_token}"},
         )
+        tx_existing = await client.post(
+            "/api/v1/probe-tx",
+            headers={"Authorization": f"Bearer {student_token}"},
+        )
+        tx_new = await client.post(
+            "/api/v1/probe-tx",
+            headers={
+                "Authorization": f"Bearer {_sign_token(private_key, sub='clerk_tx_new_01')}"
+            },
+        )
 
     assert ok_existing.status_code == 200
     assert set(ok_existing.json().keys()) == {"id", "role", "email", "status"}
@@ -257,6 +278,8 @@ async def test_auth_me_jwks_validation_upsert_and_role_guards(
     assert ok_agent.status_code == 200 and ok_agent.json() == {"role": "agent"}
     assert ok_admin.status_code == 200 and ok_admin.json() == {"role": "admin"}
     assert ok_staff.status_code == 200 and ok_staff.json() == {"role": "admin"}
+    assert tx_existing.status_code == 200 and tx_existing.json()["had_tx_before"] is False
+    assert tx_new.status_code == 200 and tx_new.json()["had_tx_before"] is False
 
 
 async def test_auth_audience_validation_and_jwks_outage_503(
@@ -376,3 +399,62 @@ async def test_suspended_user_receives_403(
         )
     assert response.status_code == 403
     _assert_error_envelope(response.json(), "FORBIDDEN", response.headers.get("x-trace-id"))
+
+
+async def test_suspended_placeholder_user_with_colliding_email_still_gets_403(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clear_jwks_cache()
+    base_settings = Settings()
+    await seed_database(base_settings.database_url, reset=True)
+    private_key, jwks_payload = _generate_rsa_jwk_pair()
+    monkeypatch.setattr(
+        "jwt.jwks_client.PyJWKClient.fetch_data",
+        lambda self: jwks_payload,
+    )
+    settings = Settings(
+        database_url=base_settings.database_url,
+        clerk_jwks_url="https://clerk.test/.well-known/jwks.json",
+        clerk_issuer="https://clerk.test",
+    )
+    app = create_app(settings=settings)
+    sub = "clerk_suspended_placeholder_01"
+    placeholder_email = f"{sub}@users.clerk.local"
+
+    engine = create_async_engine(base_settings.database_url)
+    try:
+        session_maker = async_sessionmaker(engine, expire_on_commit=False)
+        async with session_maker() as session, session.begin():
+            session.add(
+                User(
+                    id=uuid7(),
+                    clerk_user_id=sub,
+                    role="student",
+                    email=placeholder_email,
+                    status="suspended",
+                )
+            )
+    finally:
+        await engine.dispose()
+
+    token = _sign_token(private_key, sub=sub, email="aina@student.demo")
+    async with app.router.lifespan_context(app), AsyncClient(
+        transport=ASGITransport(app=app),
+        base_url="http://test",
+    ) as client:
+        response = await client.get(
+            "/api/v1/me",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+    assert response.status_code == 403
+    _assert_error_envelope(response.json(), "FORBIDDEN", response.headers.get("x-trace-id"))
+
+    engine = create_async_engine(base_settings.database_url)
+    try:
+        session_maker = async_sessionmaker(engine, expire_on_commit=False)
+        async with session_maker() as session:
+            user = await session.scalar(select(User).where(User.clerk_user_id == sub))
+            assert user is not None
+            assert user.email == placeholder_email
+    finally:
+        await engine.dispose()
