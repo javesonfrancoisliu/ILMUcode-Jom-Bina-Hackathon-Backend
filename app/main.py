@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.features.auth import auth_router
 from app.features.health import health_router, stats_router
 from app.shared import (
     Settings,
@@ -52,6 +53,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             await engine.dispose()
 
     application = FastAPI(title="RentAja API", version="0.1.0", lifespan=lifespan)
+    application.state.settings = resolved
     application.add_middleware(
         CORSMiddleware,
         allow_origins=resolved.cors_origins,
@@ -65,6 +67,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     register_exception_handlers(application)
     application.include_router(health_router)
     application.include_router(stats_router, prefix="/api/v1")
+    application.include_router(auth_router, prefix="/api/v1")
     return application
 
 
