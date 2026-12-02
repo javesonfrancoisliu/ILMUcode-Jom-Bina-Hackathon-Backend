@@ -1,10 +1,12 @@
 import os
 import time
 from datetime import date, datetime
+from typing import Literal
 from uuid import UUID
 
 from sqlalchemy import (
     Boolean,
+    CheckConstraint,
     Date,
     DateTime,
     Float,
@@ -14,11 +16,17 @@ from sqlalchemy import (
     String,
     UniqueConstraint,
     func,
+    text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import UUID as PGUUID
 from sqlalchemy.ext.asyncio import AsyncAttrs
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+
+UserRole = Literal["student", "agent", "admin"]
+UserStatus = Literal["active", "suspended"]
+UnitStatus = Literal["draft", "published", "paused", "rented", "archived"]
+GenderPolicy = Literal["mixed", "female", "male"]
 
 
 def uuid7() -> UUID:
@@ -38,12 +46,21 @@ class Base(AsyncAttrs, DeclarativeBase):
 
 class User(Base):
     __tablename__ = "users"
+    __table_args__ = (
+        CheckConstraint("role IN ('student', 'agent', 'admin')", name="ck_users_role"),
+        CheckConstraint("status IN ('active', 'suspended')", name="ck_users_status"),
+    )
 
     id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid7)
     clerk_user_id: Mapped[str] = mapped_column(String(255), unique=True, nullable=False)
-    role: Mapped[str] = mapped_column(String(32), nullable=False)
+    role: Mapped[UserRole] = mapped_column(String(32), nullable=False)
     email: Mapped[str] = mapped_column(String(320), unique=True, nullable=False)
-    status: Mapped[str] = mapped_column(String(32), default="active", nullable=False)
+    status: Mapped[UserStatus] = mapped_column(
+        String(32),
+        default="active",
+        server_default=text("'active'"),
+        nullable=False,
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         server_default=func.now(),
@@ -53,15 +70,26 @@ class User(Base):
     student_profile: Mapped["StudentProfile | None"] = relationship(
         back_populates="user",
         uselist=False,
+        cascade="all, delete-orphan",
+        passive_deletes=True,
     )
     agent_profile: Mapped["AgentProfile | None"] = relationship(
         back_populates="user",
         uselist=False,
+        cascade="all, delete-orphan",
+        passive_deletes=True,
     )
 
 
 class StudentProfile(Base):
     __tablename__ = "student_profiles"
+    __table_args__ = (
+        CheckConstraint(
+            "budget_min_sen >= 0 AND budget_max_sen >= budget_min_sen",
+            name="ck_student_profiles_budget_nonneg",
+        ),
+        CheckConstraint("lease_months >= 1", name="ck_student_profiles_lease_pos"),
+    )
 
     user_id: Mapped[UUID] = mapped_column(
         PGUUID(as_uuid=True),
@@ -73,9 +101,19 @@ class StudentProfile(Base):
     budget_max_sen: Mapped[int] = mapped_column(Integer, nullable=False)
     move_in_date: Mapped[date] = mapped_column(Date, nullable=False)
     lease_months: Mapped[int] = mapped_column(Integer, nullable=False)
-    matchable: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    matchable: Mapped[bool] = mapped_column(
+        Boolean,
+        default=True,
+        server_default=text("true"),
+        nullable=False,
+    )
     phone: Mapped[str | None] = mapped_column(String(32), nullable=True)
-    prefs: Mapped[dict[str, object]] = mapped_column(JSONB, default=dict, nullable=False)
+    prefs: Mapped[dict[str, object]] = mapped_column(
+        JSONB,
+        default=dict,
+        server_default=text("'{}'::jsonb"),
+        nullable=False,
+    )
 
     user: Mapped[User] = relationship(back_populates="student_profile")
 
@@ -94,10 +132,30 @@ class AgentProfile(Base):
     phone: Mapped[str | None] = mapped_column(String(32), nullable=True)
     whatsapp: Mapped[str | None] = mapped_column(String(32), nullable=True)
     office_hours: Mapped[str | None] = mapped_column(String(120), nullable=True)
-    phone_enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
-    whatsapp_enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
-    email_enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
-    contact_enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    phone_enabled: Mapped[bool] = mapped_column(
+        Boolean,
+        default=True,
+        server_default=text("true"),
+        nullable=False,
+    )
+    whatsapp_enabled: Mapped[bool] = mapped_column(
+        Boolean,
+        default=True,
+        server_default=text("true"),
+        nullable=False,
+    )
+    email_enabled: Mapped[bool] = mapped_column(
+        Boolean,
+        default=True,
+        server_default=text("true"),
+        nullable=False,
+    )
+    contact_enabled: Mapped[bool] = mapped_column(
+        Boolean,
+        default=True,
+        server_default=text("true"),
+        nullable=False,
+    )
     verified_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True),
         nullable=True,
@@ -105,7 +163,11 @@ class AgentProfile(Base):
     )
 
     user: Mapped[User] = relationship(back_populates="agent_profile")
-    properties: Mapped[list["Property"]] = relationship(back_populates="agent")
+    properties: Mapped[list["Property"]] = relationship(
+        back_populates="agent",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
 
 
 class Property(Base):
@@ -123,7 +185,12 @@ class Property(Base):
     address_private: Mapped[str] = mapped_column(String(255), nullable=False)
     lat: Mapped[float] = mapped_column(Float, nullable=False)
     lng: Mapped[float] = mapped_column(Float, nullable=False)
-    verified: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    verified: Mapped[bool] = mapped_column(
+        Boolean,
+        default=False,
+        server_default=text("false"),
+        nullable=False,
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         server_default=func.now(),
@@ -131,12 +198,29 @@ class Property(Base):
     )
 
     agent: Mapped[AgentProfile] = relationship(back_populates="properties")
-    units: Mapped[list["Unit"]] = relationship(back_populates="property")
+    units: Mapped[list["Unit"]] = relationship(
+        back_populates="property",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
 
 
 class Unit(Base):
     __tablename__ = "units"
-    __table_args__ = (Index("ix_units_status_rent_sen", "status", "rent_sen"),)
+    __table_args__ = (
+        Index("ix_units_status_rent_sen", "status", "rent_sen"),
+        CheckConstraint("rent_sen > 0", name="ck_units_rent_pos"),
+        CheckConstraint("deposit_months >= 0", name="ck_units_deposit_nonneg"),
+        CheckConstraint("min_lease_months >= 1", name="ck_units_lease_pos"),
+        CheckConstraint(
+            "gender_policy IN ('mixed', 'female', 'male')",
+            name="ck_units_gender_policy",
+        ),
+        CheckConstraint(
+            "status IN ('draft', 'published', 'paused', 'rented', 'archived')",
+            name="ck_units_status",
+        ),
+    )
 
     id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid7)
     property_id: Mapped[UUID] = mapped_column(
@@ -147,12 +231,32 @@ class Unit(Base):
     )
     title: Mapped[str] = mapped_column(String(160), nullable=False)
     rent_sen: Mapped[int] = mapped_column(Integer, nullable=False)
-    deposit_months: Mapped[int] = mapped_column(Integer, default=2, nullable=False)
+    deposit_months: Mapped[int] = mapped_column(
+        Integer,
+        default=2,
+        server_default=text("2"),
+        nullable=False,
+    )
     available_from: Mapped[date] = mapped_column(Date, nullable=False)
-    min_lease_months: Mapped[int] = mapped_column(Integer, default=6, nullable=False)
-    gender_policy: Mapped[str] = mapped_column(String(32), nullable=False)
-    status: Mapped[str] = mapped_column(String(32), default="draft", nullable=False)
-    amenities: Mapped[dict[str, object]] = mapped_column(JSONB, default=dict, nullable=False)
+    min_lease_months: Mapped[int] = mapped_column(
+        Integer,
+        default=6,
+        server_default=text("6"),
+        nullable=False,
+    )
+    gender_policy: Mapped[GenderPolicy] = mapped_column(String(32), nullable=False)
+    status: Mapped[UnitStatus] = mapped_column(
+        String(32),
+        default="draft",
+        server_default=text("'draft'"),
+        nullable=False,
+    )
+    amenities: Mapped[dict[str, object]] = mapped_column(
+        JSONB,
+        default=dict,
+        server_default=text("'{}'::jsonb"),
+        nullable=False,
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         server_default=func.now(),
@@ -163,6 +267,8 @@ class Unit(Base):
     photos: Mapped[list["UnitPhoto"]] = relationship(
         back_populates="unit",
         order_by="UnitPhoto.position",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
     )
 
 
@@ -170,6 +276,7 @@ class UnitPhoto(Base):
     __tablename__ = "unit_photos"
     __table_args__ = (
         UniqueConstraint("unit_id", "position", name="uq_unit_photos_unit_position"),
+        CheckConstraint("position >= 1", name="ck_unit_photos_position_pos"),
     )
 
     id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid7)

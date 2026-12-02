@@ -9,10 +9,12 @@ from app.shared.config import get_settings
 from app.shared.db import create_engine_and_sessionmaker
 from app.shared.models import (
     AgentProfile,
+    GenderPolicy,
     Property,
     StudentProfile,
     Unit,
     UnitPhoto,
+    UnitStatus,
     User,
     uuid7,
 )
@@ -94,7 +96,7 @@ AGENT_SPECS = [
 ]
 
 UNIVERSITIES = ["Sunway University", "Taylor's University", "Universiti Malaya", "UKM Bangi"]
-GENDER_POLICIES = ["mixed", "female", "male"]
+GENDER_POLICIES: list[GenderPolicy] = ["mixed", "female", "male"]
 PHOTO_BASE = "https://res.cloudinary.com/demo/image/upload"
 
 
@@ -145,7 +147,7 @@ async def seed_database(database_url: str, *, reset: bool = False) -> None:
                         verified_at=verified_ts if idx < 4 else None,
                     )
                 )
-                prop = Property(
+                property_record = Property(
                     id=uuid7(),
                     agent_id=agent_user.id,
                     name=spec.property_name,
@@ -155,19 +157,19 @@ async def seed_database(database_url: str, *, reset: bool = False) -> None:
                     lng=spec.lng,
                     verified=idx < 4,
                 )
-                session.add(prop)
+                session.add(property_record)
                 for room_idx in range(1, 6):
-                    status = "published" if room_idx <= 3 else "draft"
+                    unit_status: UnitStatus = "published" if room_idx <= 3 else "draft"
                     unit = Unit(
                         id=uuid7(),
-                        property_id=prop.id,
+                        property_id=property_record.id,
                         title=f"{spec.property_name} - Room {room_idx}",
                         rent_sen=55000 + (idx * 5000) + (room_idx * 3000),
                         deposit_months=2,
                         available_from=date(2027, 1, 10),
                         min_lease_months=6,
                         gender_policy=GENDER_POLICIES[(idx + room_idx) % 3],
-                        status=status,
+                        status=unit_status,
                         amenities={"wifi": True, "aircond": room_idx % 2 == 1},
                     )
                     session.add(unit)
