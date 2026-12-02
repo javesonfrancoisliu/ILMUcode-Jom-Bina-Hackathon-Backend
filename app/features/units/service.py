@@ -270,6 +270,11 @@ async def _ensure_agent_profile(db: AsyncSession, agent_user: User) -> None:
             )
             await db.flush()
     except IntegrityError:
+        found = await db.scalar(
+            select(AgentProfile).where(AgentProfile.user_id == agent_user.id)
+        )
+        if found is None:
+            raise
         return
 
 
@@ -353,12 +358,17 @@ async def add_unit_photo(
         await db.commit()
     except IntegrityError as exc:
         await db.rollback()
-        raise AppError(
-            status_code=409,
-            code="CONFLICT",
-            message="Photo position already exists for this unit.",
-            details={"position": payload.position},
-        ) from exc
+        orig = exc.orig
+        pgcode = getattr(orig, "pgcode", None)
+        sqlstate = getattr(orig, "sqlstate", None)
+        if pgcode == "23505" or sqlstate == "23505" or "uq_unit_photos_unit_position" in str(exc):
+            raise AppError(
+                status_code=409,
+                code="CONFLICT",
+                message="Photo position already exists for this unit.",
+                details={"position": payload.position},
+            ) from exc
+        raise
     await db.refresh(photo)
     return _to_photo_out(photo)
 

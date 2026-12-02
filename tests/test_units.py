@@ -500,6 +500,80 @@ async def test_agent_crud_photos_dashboard_ownership_and_guards(
         collected_ids = {item["id"] for item in page1_body["data"] + page2_body["data"]}
         assert len(collected_ids) == 6
         assert unit_id in collected_ids
+        first_agent_unit = page1_body["data"][0]
+        assert {"property_name", "area", "status", "rent_sen", "photos"}.issubset(
+            first_agent_unit.keys()
+        )
+
+        bad_agent_cursor = await client.get(
+            "/api/v1/agent/units",
+            headers={"Authorization": f"Bearer {agent1_token}"},
+            params={"cursor": "bad-cursor"},
+        )
+        assert bad_agent_cursor.status_code == 422
+        _assert_error_envelope(
+            bad_agent_cursor.json(),
+            "VALIDATION_ERROR",
+            bad_agent_cursor.headers.get("x-trace-id"),
+        )
+
+        bad_prop_res = await client.post(
+            "/api/v1/properties",
+            headers={"Authorization": f"Bearer {agent1_token}"},
+            json={
+                "name": "   ",
+                "area": "Sunway",
+                "address_private": "Block A",
+                "lat": 95.0,
+                "lng": 101.6,
+            },
+        )
+        assert bad_prop_res.status_code == 422
+
+        bad_unit_res = await client.post(
+            "/api/v1/units",
+            headers={"Authorization": f"Bearer {agent1_token}"},
+            json={
+                "property_id": property_id,
+                "title": "Bad Rent",
+                "rent_sen": -100,
+                "deposit_months": 2,
+                "available_from": "2027-02-01",
+                "min_lease_months": 6,
+                "gender_policy": "mixed",
+            },
+        )
+        assert bad_unit_res.status_code == 422
+
+        for dangerous_url in ("javascript:alert(1)", "data:text/html,<script>1</script>"):
+            bad_photo_res = await client.post(
+                f"/api/v1/units/{unit_id}/photos",
+                headers={"Authorization": f"Bearer {agent1_token}"},
+                json={"url": dangerous_url, "position": 99},
+            )
+            assert bad_photo_res.status_code == 422
+
+        missing_prop_unit = await client.post(
+            "/api/v1/units",
+            headers={"Authorization": f"Bearer {agent1_token}"},
+            json={
+                "property_id": str(uuid7()),
+                "title": "Missing Prop",
+                "rent_sen": 65000,
+                "deposit_months": 2,
+                "available_from": "2027-02-01",
+                "min_lease_months": 6,
+                "gender_policy": "mixed",
+            },
+        )
+        assert missing_prop_unit.status_code == 404
+
+        missing_patch = await client.patch(
+            f"/api/v1/units/{uuid7()}",
+            headers={"Authorization": f"Bearer {agent1_token}"},
+            json={"title": "Ghost"},
+        )
+        assert missing_patch.status_code == 404
 
         dash_after = await client.get(
             "/api/v1/agent/dashboard",

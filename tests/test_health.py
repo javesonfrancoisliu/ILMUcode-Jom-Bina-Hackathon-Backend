@@ -298,22 +298,24 @@ async def test_openapi_exposes_all_p1_endpoints() -> None:
     ) as client:
         response = await client.get("/openapi.json")
     assert response.status_code == 200
-    paths = set(response.json()["paths"].keys())
-    expected_paths = {
-        "/healthz",
-        "/api/v1/stats/public",
-        "/api/v1/me",
-        "/api/v1/units",
-        "/api/v1/units/{unit_id}",
-        "/api/v1/properties",
-        "/api/v1/units/{unit_id}/photos",
-        "/api/v1/units/{unit_id}/publish",
-        "/api/v1/agent/units",
-        "/api/v1/agent/dashboard",
-        "/api/v1/admin/verifications",
-        "/api/v1/admin/verifications/{agent_user_id}",
-        "/api/v1/admin/listings",
-        "/api/v1/admin/listings/{unit_id}",
-        "/api/v1/billing/plan",
+    paths = response.json()["paths"]
+    expected_methods: dict[str, set[str]] = {
+        "/healthz": {"get"},
+        "/api/v1/stats/public": {"get"},
+        "/api/v1/me": {"get"},
+        "/api/v1/units": {"get", "post"},
+        "/api/v1/units/{unit_id}": {"get", "patch"},
+        "/api/v1/properties": {"post"},
+        "/api/v1/units/{unit_id}/photos": {"post"},
+        "/api/v1/units/{unit_id}/publish": {"post"},
+        "/api/v1/agent/units": {"get"},
+        "/api/v1/agent/dashboard": {"get"},
+        "/api/v1/admin/verifications": {"get"},
+        "/api/v1/admin/verifications/{agent_user_id}": {"patch"},
+        "/api/v1/admin/listings": {"get"},
+        "/api/v1/admin/listings/{unit_id}": {"patch"},
+        "/api/v1/billing/plan": {"get"},
     }
-    assert expected_paths.issubset(paths)
+    for path, methods in expected_methods.items():
+        assert path in paths
+        assert methods.issubset(set(paths[path].keys()))

@@ -1,13 +1,17 @@
 import base64
 from datetime import UTC, datetime
+from typing import Literal
 from uuid import UUID
 
 import structlog
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.features.quota import publish_unit
 from app.shared import AgentProfile, AppError, CursorPage, Property, Unit, UnitStatus, User
+
+AdminModerationStatus = Literal["paused", "published", "archived"]
 
 
 class AgentVerificationOut(BaseModel):
@@ -20,8 +24,10 @@ class AgentVerificationOut(BaseModel):
 
 
 class VerificationDecisionIn(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
     approved: bool
-    note: str | None = None
+    note: str | None = Field(default=None, max_length=500)
 
 
 class AdminListingOut(BaseModel):
@@ -34,8 +40,10 @@ class AdminListingOut(BaseModel):
 
 
 class ListingModerationIn(BaseModel):
-    status: UnitStatus
-    note: str | None = None
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    status: AdminModerationStatus
+    note: str | None = Field(default=None, max_length=500)
 
 
 def _emit_admin_audit(
@@ -215,8 +223,9 @@ async def moderate_listing(
     *,
     actor_id: UUID,
     unit_id: UUID,
-    status: UnitStatus,
+    status: AdminModerationStatus,
     note: str | None,
+    listing_limit: int = 5,
 ) -> AdminListingOut:
     async with db.begin():
         row = (
@@ -234,15 +243,28 @@ async def moderate_listing(
             )
         unit, area, agent_id = row
         previous_status = unit.status
-        unit.status = status
-        result = AdminListingOut(
-            id=unit.id,
-            title=unit.title,
-            area=area,
-            status=status,
-            rent_sen=unit.rent_sen,
-            agent_id=agent_id,
+        unit_title = unit.title
+        unit_rent_sen = unit.rent_sen
+        if status != "published":
+            unit.status = status
+
+    if status == "published":
+        await publish_unit(
+            db=db,
+            unit_id=unit_id,
+            agent_user_id=agent_id,
+            listing_limit=listing_limit,
+            allow_paused=True,
         )
+
+    result = AdminListingOut(
+        id=unit_id,
+        title=unit_title,
+        area=area,
+        status=status,
+        rent_sen=unit_rent_sen,
+        agent_id=agent_id,
+    )
 
     _emit_admin_audit(
         actor_id=actor_id,

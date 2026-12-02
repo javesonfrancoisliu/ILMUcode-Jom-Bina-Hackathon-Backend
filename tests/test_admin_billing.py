@@ -164,6 +164,12 @@ async def test_admin_verifications_list_approve_reject_and_audit_log(
                 "verified_at",
             }
 
+        unauth_patch_verif = await client.patch(
+            f"/api/v1/admin/verifications/{uuid7()}",
+            json={"approved": True},
+        )
+        assert unauth_patch_verif.status_code == 401
+
         missing_res = await client.patch(
             f"/api/v1/admin/verifications/{uuid7()}",
             headers={"Authorization": f"Bearer {admin_token}"},
@@ -353,6 +359,31 @@ async def test_admin_listings_filter_moderate_and_404(
         assert len(draft_data) == 12
         assert all(item["status"] == "draft" for item in draft_data)
 
+        unauth_patch_verif = await client.patch(
+            f"/api/v1/admin/verifications/{uuid7()}",
+            json={"approved": True},
+        )
+        assert unauth_patch_verif.status_code == 401
+        unauth_patch_listing = await client.patch(
+            f"/api/v1/admin/listings/{uuid7()}",
+            json={"status": "paused"},
+        )
+        assert unauth_patch_listing.status_code == 401
+
+        bad_cursor_res = await client.get(
+            "/api/v1/admin/listings",
+            headers={"Authorization": f"Bearer {admin_token}"},
+            params={"cursor": "bad-cursor"},
+        )
+        assert bad_cursor_res.status_code == 422
+
+        bad_status_res = await client.patch(
+            f"/api/v1/admin/listings/{uuid7()}",
+            headers={"Authorization": f"Bearer {admin_token}"},
+            json={"status": "draft"},
+        )
+        assert bad_status_res.status_code == 422
+
         missing_res = await client.patch(
             f"/api/v1/admin/listings/{uuid7()}",
             headers={"Authorization": f"Bearer {admin_token}"},
@@ -402,6 +433,48 @@ async def test_admin_listings_filter_moderate_and_404(
                 assert unit.status == "paused"
         finally:
             await engine.dispose()
+
+        republish_res = await client.patch(
+            f"/api/v1/admin/listings/{target_unit_id}",
+            headers={"Authorization": f"Bearer {admin_token}"},
+            json={"status": "published", "note": "Photos verified"},
+        )
+        assert republish_res.status_code == 200
+        assert republish_res.json()["status"] == "published"
+
+        archive_res = await client.patch(
+            f"/api/v1/admin/listings/{target_unit_id}",
+            headers={"Authorization": f"Bearer {admin_token}"},
+            json={"status": "archived", "note": "Withdrawn"},
+        )
+        assert archive_res.status_code == 200
+        assert archive_res.json()["status"] == "archived"
+
+        engine, session_maker = create_engine_and_sessionmaker(base_settings.database_url)
+        try:
+            async with session_maker() as session, session.begin():
+                no_photo_unit = Unit(
+                    id=uuid7(),
+                    property_id=unit.property_id,
+                    title="No Photos Unit",
+                    rent_sen=65000,
+                    deposit_months=2,
+                    available_from=unit.available_from,
+                    min_lease_months=6,
+                    gender_policy="mixed",
+                    status="draft",
+                )
+                session.add(no_photo_unit)
+                no_photo_id = str(no_photo_unit.id)
+        finally:
+            await engine.dispose()
+
+        invalid_pub_res = await client.patch(
+            f"/api/v1/admin/listings/{no_photo_id}",
+            headers={"Authorization": f"Bearer {admin_token}"},
+            json={"status": "published"},
+        )
+        assert invalid_pub_res.status_code == 422
 
 
 async def test_billing_plan_counts_published_units_and_enforces_agent_role(

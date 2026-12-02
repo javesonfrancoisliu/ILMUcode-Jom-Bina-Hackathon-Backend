@@ -20,6 +20,8 @@ async def publish_unit(
     unit_id: UUID,
     agent_user_id: UUID,
     listing_limit: int,
+    *,
+    allow_paused: bool = False,
 ) -> PublishUnitOut:
     async with db.begin():
         await db.execute(
@@ -35,6 +37,14 @@ async def publish_unit(
         used = int(used_raw or 0)
         if unit.status == "published":
             return PublishUnitOut(status="published", used=used, limit=listing_limit)
+        allowed_sources = {"draft", "paused"} if allow_paused else {"draft"}
+        if unit.status not in allowed_sources:
+            raise AppError(
+                status_code=409,
+                code="CONFLICT",
+                message=f"Cannot publish a unit with status '{unit.status}'.",
+                details={"status": unit.status},
+            )
         photos_count = len(unit.photos)
         if photos_count < 3:
             raise AppError(

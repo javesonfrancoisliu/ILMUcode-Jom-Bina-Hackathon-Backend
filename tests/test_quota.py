@@ -279,6 +279,37 @@ async def test_publish_unit_quota_validation_auth_and_ownership(
             "upgrade_url": "/agent/billing",
         }
 
+        engine = create_async_engine(base_settings.database_url)
+        session_maker = async_sessionmaker(engine, expire_on_commit=False)
+        blocked_ids: list[UUID] = []
+        try:
+            for locked_status in ("paused", "rented", "archived"):
+                uid = await _add_draft_unit(
+                    base_settings.database_url,
+                    agent1_prop_id,
+                    f"Locked {locked_status}",
+                    photo_count=3,
+                )
+                async with session_maker() as session, session.begin():
+                    row = await session.scalar(select(Unit).where(Unit.id == uid))
+                    assert row is not None
+                    row.status = locked_status
+                blocked_ids.append(uid)
+        finally:
+            await engine.dispose()
+
+        for uid in blocked_ids:
+            conflict_res = await client.post(
+                f"/api/v1/units/{uid}/publish",
+                headers={"Authorization": f"Bearer {agent1_token}"},
+            )
+            assert conflict_res.status_code == 409
+            _assert_error_envelope(
+                conflict_res.json(),
+                "CONFLICT",
+                conflict_res.headers.get("x-trace-id"),
+            )
+
     assert await _count_published_units(base_settings.database_url, agent1_id) == 5
 
 

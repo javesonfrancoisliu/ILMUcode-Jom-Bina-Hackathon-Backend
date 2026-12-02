@@ -1,7 +1,7 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.features.admin.service import (
@@ -15,7 +15,7 @@ from app.features.admin.service import (
     moderate_listing,
 )
 from app.features.auth import require_role
-from app.shared import CursorPage, UnitStatus, User, get_db
+from app.shared import CursorPage, UnitStatus, User, get_app_settings, get_db
 
 admin_router = APIRouter(prefix="/admin", tags=["admin"])
 
@@ -61,13 +61,16 @@ async def get_listings(
 async def patch_listing(
     unit_id: UUID,
     payload: ListingModerationIn,
+    request: Request,
     admin_user: Annotated[User, Depends(require_role("admin"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> AdminListingOut:
+    settings = get_app_settings(request)
     return await moderate_listing(
         db,
         actor_id=admin_user.id,
         unit_id=unit_id,
         status=payload.status,
         note=payload.note,
+        listing_limit=settings.free_listing_limit,
     )

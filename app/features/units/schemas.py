@@ -1,7 +1,8 @@
 from datetime import date, datetime
+from urllib.parse import urlsplit
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.shared import GenderPolicy, UnitStatus
 
@@ -11,6 +12,14 @@ class PhotoCreate(BaseModel):
 
     url: str = Field(min_length=1, max_length=500)
     position: int = Field(ge=1)
+
+    @field_validator("url")
+    @classmethod
+    def validate_http_url(cls, value: str) -> str:
+        parsed = urlsplit(value)
+        if parsed.scheme.lower() not in {"http", "https"} or not parsed.netloc:
+            raise ValueError("Photo url must use http or https scheme with host.")
+        return value
 
 
 class PhotoOut(BaseModel):
