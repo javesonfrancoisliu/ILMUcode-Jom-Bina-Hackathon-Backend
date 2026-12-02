@@ -8,9 +8,10 @@ This repository holds the **API and backend implementation**. The product docs a
 
 | Doc | What it covers |
 |---|---|
-| [`docs/api.md`](docs/api.md) | Frozen API contract: auth, conventions, error envelope, endpoint index, payloads, privacy rules |
 | [`docs/backend-architecture.md`](docs/backend-architecture.md) | Stack, folder layout, request pipeline, quota/contact/matching services, data model, local setup, env vars, deploy |
-| [`docs/p1-p2-tasks.md`](docs/p1-p2-tasks.md) | P1/P2 ownership, day-by-day tasks, backend gates, feature allocation, checkpoints, definition of done |
+| [`docs/3-Day-Build-Plan.md`](docs/3-Day-Build-Plan.md) | Three-day build plan, backend gates, feature allocation and checkpoints |
+| [`docs/RentAja-Tech-and-Wireframes.md`](docs/RentAja-Tech-and-Wireframes.md) | Full product/tech reference and wireframes |
+| [`docs/RentAja-Product-Documentation.md`](docs/RentAja-Product-Documentation.md) | Product overview and scope |
 
 ## Stack
 

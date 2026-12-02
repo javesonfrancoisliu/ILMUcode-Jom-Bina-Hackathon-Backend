@@ -1,8 +1,7 @@
 # RentAja Backend Architecture
 
 > Backend-only reference for the RentAja marketplace.
-> Extracted from `RentAja-Tech-and-Wireframes.md` (§2, §4, §5, §10–§12).
-> Companion docs: [`api.md`](./api.md) and [`p1-p2-tasks.md`](./p1-p2-tasks.md).
+> Extracted from [`RentAja-Tech-and-Wireframes.md`](./RentAja-Tech-and-Wireframes.md) (§2, §4, §5, §10–§12).
 
 ## 1. Stack
 
