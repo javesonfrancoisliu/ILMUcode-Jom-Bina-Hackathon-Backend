@@ -1,6 +1,7 @@
 from collections.abc import Awaitable, Callable
 from typing import Annotated
 
+import structlog
 from fastapi import Depends, Header, Request
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -8,6 +9,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.features.auth.jwks import verify_clerk_token
 from app.shared import AppError, Settings, User, UserRole, get_db, get_settings, uuid7
+
+auth_dep_logger = structlog.get_logger("rentaja.auth")
 
 
 def get_app_settings(request: Request) -> Settings:
@@ -56,16 +59,30 @@ async def get_current_user(
         try:
             await db.commit()
             await db.refresh(user)
-        except IntegrityError:
+        except IntegrityError as exc:
             await db.rollback()
+            auth_dep_logger.warning("user_upsert_integrity_error", clerk_sub=claims.sub)
             existing = await db.scalar(select(User).where(User.clerk_user_id == claims.sub))
             if existing is None:
                 raise AppError(
                     status_code=409,
                     code="CONFLICT",
                     message="Email already registered to another account.",
-                ) from None
+                ) from exc
             user = existing
+    elif claims.email and user.email.endswith("@users.clerk.local"):
+        user.email = claims.email
+        try:
+            await db.commit()
+            await db.refresh(user)
+        except IntegrityError as exc:
+            await db.rollback()
+            auth_dep_logger.warning("user_email_sync_conflict", clerk_sub=claims.sub)
+            raise AppError(
+                status_code=409,
+                code="CONFLICT",
+                message="Email already registered to another account.",
+            ) from exc
     if user.status != "active":
         raise AppError(
             status_code=403,
@@ -75,7 +92,12 @@ async def get_current_user(
     return user
 
 
-def require_role(*allowed_roles: UserRole) -> Callable[..., Awaitable[User]]:
+def require_role(
+    first_role: UserRole,
+    *extra_roles: UserRole,
+) -> Callable[[User], Awaitable[User]]:
+    allowed_roles: tuple[UserRole, ...] = (first_role, *extra_roles)
+
     async def check_role(
         current_user: Annotated[User, Depends(get_current_user)],
     ) -> User:

@@ -27,6 +27,7 @@ class Settings(BaseSettings):
     database_url: str = "postgresql+asyncpg://rentaja:rentaja@localhost:5432/rentaja"
     clerk_jwks_url: str = ""
     clerk_issuer: str = ""
+    clerk_audience: str = ""
     cors_origins: Annotated[list[str], NoDecode] = ["http://localhost:3000"]
     free_listing_limit: int = Field(default=5, ge=1)
 
