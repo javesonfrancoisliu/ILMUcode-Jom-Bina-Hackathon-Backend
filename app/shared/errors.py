@@ -3,6 +3,7 @@ from fastapi import FastAPI, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.shared.logging import get_trace_id
@@ -19,6 +20,13 @@ HTTP_STATUS_CODES: dict[int, str] = {
 }
 
 error_logger = structlog.get_logger("rentaja.errors")
+
+
+class ErrorEnvelope(BaseModel):
+    code: str
+    message: str
+    details: dict[str, object] | None = None
+    trace_id: str
 
 
 class AppError(Exception):
@@ -47,14 +55,16 @@ def error_response(
     trace_id = get_trace_id(request)
     headers = dict(extra_headers) if extra_headers else {}
     headers["X-Trace-Id"] = trace_id
+    encoded_details = jsonable_encoder(details) if details is not None else None
+    envelope = ErrorEnvelope(
+        code=code,
+        message=message,
+        details=encoded_details,
+        trace_id=trace_id,
+    )
     return JSONResponse(
         status_code=status_code,
-        content={
-            "code": code,
-            "message": message,
-            "details": details,
-            "trace_id": trace_id,
-        },
+        content=envelope.model_dump(),
         headers=headers,
     )
 

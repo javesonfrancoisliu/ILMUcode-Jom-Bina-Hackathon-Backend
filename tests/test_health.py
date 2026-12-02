@@ -1,12 +1,12 @@
 import json
-from typing import Annotated
+from typing import Annotated, cast
 
 import pytest
 import structlog.testing
 from fastapi import APIRouter, Depends, HTTPException
 from httpx import ASGITransport, AsyncClient
 from pydantic import BaseModel, field_validator
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from app.main import create_app
 from app.shared import AppError, Settings, get_db, get_settings
@@ -25,7 +25,7 @@ def _assert_error_envelope(
     assert header_trace_id == trace_id
 
 
-async def test_healthz_returns_ok_and_preserves_or_generates_trace_id() -> None:
+async def test_healthz_trace_id_generation_forwarding_and_invalid_fallback() -> None:
     app = create_app()
     async with AsyncClient(
         transport=ASGITransport(app=app),
@@ -33,12 +33,16 @@ async def test_healthz_returns_ok_and_preserves_or_generates_trace_id() -> None:
     ) as client:
         generated = await client.get("/healthz")
         forwarded = await client.get("/healthz", headers={"X-Trace-Id": "req_custom_123"})
+        invalid = await client.get("/healthz", headers={"X-Trace-Id": "bad id !!"})
 
     assert generated.status_code == 200
     assert generated.json() == {"status": "ok"}
     assert generated.headers["x-trace-id"].startswith("req_")
     assert forwarded.status_code == 200
     assert forwarded.headers["x-trace-id"] == "req_custom_123"
+    assert invalid.status_code == 200
+    assert invalid.headers["x-trace-id"].startswith("req_")
+    assert invalid.headers["x-trace-id"] != "bad id !!"
 
 
 async def test_public_stats_returns_counts() -> None:
@@ -139,13 +143,13 @@ async def test_app_error_and_pydantic_value_error_validation_envelope() -> None:
     assert isinstance(bad_body["details"]["errors"], list)
 
 
-async def test_unexpected_error_returns_500_envelope_and_logs_trace_id() -> None:
+async def test_unexpected_error_returns_redacted_500_and_logs_trace_id() -> None:
     app = create_app()
     probe_router = APIRouter()
 
     @probe_router.get("/probe-boom")
     async def probe_boom() -> None:
-        raise RuntimeError("boom")
+        raise RuntimeError("boom_secret_detail")
 
     app.include_router(probe_router, prefix="/api/v1")
     with structlog.testing.capture_logs() as logs:
@@ -158,6 +162,8 @@ async def test_unexpected_error_returns_500_envelope_and_logs_trace_id() -> None
     assert response.status_code == 500
     body = response.json()
     _assert_error_envelope(body, "INTERNAL_ERROR", response.headers.get("x-trace-id"))
+    assert body["details"] is None
+    assert "boom_secret_detail" not in response.text
     events = {entry["event"]: entry for entry in logs}
     assert "unhandled_exception" in events
     assert events["unhandled_exception"]["trace_id"] == body["trace_id"]
@@ -180,6 +186,10 @@ async def test_cors_allows_configured_origin_and_returns_403_for_unknown() -> No
                 "Access-Control-Request-Headers": "Authorization",
             },
         )
+        allowed_get = await client.get(
+            "/api/v1/stats/public",
+            headers={"Origin": "https://rentaja.vercel.app"},
+        )
         blocked_preflight = await client.options(
             "/api/v1/stats/public",
             headers={
@@ -197,6 +207,9 @@ async def test_cors_allows_configured_origin_and_returns_403_for_unknown() -> No
         allowed_preflight.headers.get("access-control-allow-origin")
         == "https://rentaja.vercel.app"
     )
+    assert allowed_get.status_code == 200
+    assert allowed_get.headers.get("access-control-allow-origin") == "https://rentaja.vercel.app"
+    assert "X-Trace-Id" in allowed_get.headers.get("access-control-expose-headers", "")
     assert blocked_preflight.status_code == 403
     _assert_error_envelope(
         blocked_preflight.json(),
@@ -211,7 +224,9 @@ async def test_cors_allows_configured_origin_and_returns_403_for_unknown() -> No
     )
 
 
-async def test_lifespan_initializes_and_disposes_db_and_get_db_guards_uninit() -> None:
+async def test_lifespan_initializes_and_disposes_db_and_get_db_guards_uninit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     app = create_app()
     probe_router = APIRouter()
 
@@ -228,6 +243,14 @@ async def test_lifespan_initializes_and_disposes_db_and_get_db_guards_uninit() -
         ) as uninit_client:
             await uninit_client.get("/api/v1/probe-db")
 
+    original_dispose = AsyncEngine.dispose
+    dispose_calls: list[AsyncEngine] = []
+
+    async def tracked_dispose(self: AsyncEngine, close: bool = True) -> None:
+        dispose_calls.append(self)
+        await original_dispose(self, close=close)
+
+    monkeypatch.setattr(AsyncEngine, "dispose", tracked_dispose)
     async with app.router.lifespan_context(app):
         assert hasattr(app.state, "engine")
         assert hasattr(app.state, "session_maker")
@@ -239,8 +262,10 @@ async def test_lifespan_initializes_and_disposes_db_and_get_db_guards_uninit() -
         assert response.status_code == 200
         assert response.json() == {"has_session": True}
 
+    assert dispose_calls == [app.state.engine]
 
-def test_settings_cors_variants_and_get_settings() -> None:
+
+def test_settings_cors_variants_and_validation() -> None:
     assert Settings(cors_origins="http://localhost:3000, https://a.test").cors_origins == [
         "http://localhost:3000",
         "https://a.test",
@@ -255,5 +280,11 @@ def test_settings_cors_variants_and_get_settings() -> None:
     with pytest.raises((ValueError, json.JSONDecodeError)):
         Settings(cors_origins='{"not": "a list"}')
     with pytest.raises(ValueError):
-        Settings(cors_origins=123)
+        Settings(cors_origins=cast(list[str], ["http://localhost:3000", 123]))
+    with pytest.raises(ValueError):
+        Settings(cors_origins="*")
+    with pytest.raises(ValueError):
+        Settings(free_listing_limit=0)
+    with pytest.raises(ValueError):
+        Settings(cors_origins=cast(list[str], 123))
     assert isinstance(get_settings(), Settings)

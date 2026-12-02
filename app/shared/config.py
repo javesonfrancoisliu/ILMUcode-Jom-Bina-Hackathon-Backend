@@ -2,8 +2,22 @@ import json
 from functools import lru_cache
 from typing import Annotated
 
-from pydantic import field_validator
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
+
+
+def _normalize_origin_items(items: list[object]) -> list[str]:
+    origins: list[str] = []
+    for item in items:
+        if not isinstance(item, str):
+            raise ValueError("Each CORS origin must be a string")
+        cleaned = item.strip()
+        if not cleaned:
+            continue
+        if cleaned == "*":
+            raise ValueError("Wildcard CORS origin '*' is not allowed")
+        origins.append(cleaned)
+    return origins
 
 
 class Settings(BaseSettings):
@@ -14,13 +28,13 @@ class Settings(BaseSettings):
     clerk_jwks_url: str = ""
     clerk_issuer: str = ""
     cors_origins: Annotated[list[str], NoDecode] = ["http://localhost:3000"]
-    free_listing_limit: int = 5
+    free_listing_limit: int = Field(default=5, ge=1)
 
     @field_validator("cors_origins", mode="before")
     @classmethod
     def parse_cors_origins(cls, value: object) -> list[str]:
         if isinstance(value, list):
-            return [str(item).strip() for item in value if str(item).strip()]
+            return _normalize_origin_items(value)
         if isinstance(value, str):
             raw = value.strip()
             if not raw:
@@ -29,8 +43,8 @@ class Settings(BaseSettings):
                 parsed = json.loads(raw)
                 if not isinstance(parsed, list):
                     raise ValueError("Invalid cors_origins JSON array")
-                return [str(item).strip() for item in parsed if str(item).strip()]
-            return [item.strip() for item in raw.split(",") if item.strip()]
+                return _normalize_origin_items(parsed)
+            return _normalize_origin_items([part for part in raw.split(",")])
         raise ValueError("Invalid cors_origins value")
 
 

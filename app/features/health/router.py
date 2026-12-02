@@ -1,3 +1,5 @@
+from typing import Literal
+
 from fastapi import APIRouter
 from pydantic import BaseModel
 
@@ -6,7 +8,7 @@ stats_router = APIRouter(tags=["system"])
 
 
 class HealthOut(BaseModel):
-    status: str
+    status: Literal["ok"]
 
 
 class PublicStatsOut(BaseModel):
