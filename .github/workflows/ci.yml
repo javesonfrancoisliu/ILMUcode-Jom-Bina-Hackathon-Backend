@@ -1,0 +1,78 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - run: ruff check .
+      - run: |
+          python -c '
+          import ast, pathlib, sys, tokenize
+          bad = []
+          for root in ("app", "tests"):
+              for p in pathlib.Path(root).rglob("*.py"):
+                  with tokenize.open(p) as f:
+                      for tok in tokenize.generate_tokens(f.readline):
+                          if tok.type == tokenize.COMMENT:
+                              bad.append(f"{p}:{tok.start[0]} comment")
+                  tree = ast.parse(p.read_text(), filename=str(p))
+                  for node in ast.walk(tree):
+                      if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)) and ast.get_docstring(node, clean=False) is not None:
+                          bad.append(f"{p}:{node.lineno} docstring")
+          if bad:
+              print("\n".join(bad))
+              sys.exit(1)
+          '
+
+  typecheck:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - run: mypy app
+
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: rentaja
+          POSTGRES_PASSWORD: rentaja
+          POSTGRES_DB: rentaja
+        ports:
+          - "5432:5432"
+        options: >-
+          --health-cmd "pg_isready -U rentaja -d rentaja"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      APP_ENV: test
+      DATABASE_URL: postgresql+asyncpg://rentaja:rentaja@localhost:5432/rentaja
+      CLERK_JWKS_URL: https://example.clerk.accounts.dev/.well-known/jwks.json
+      CLERK_ISSUER: https://example.clerk.accounts.dev
+      CORS_ORIGINS: '["http://localhost:3000"]'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - run: pytest -q
