@@ -8,7 +8,7 @@ from app.services.matching.validation import (
     contains_contact,
     validate_bundles,
 )
-from tests.helpers import make_profile, roommate_set, unit_set
+from tests.helpers import make_profile, make_unit, roommate_set, unit_set
 
 
 def _raw(unit_id: str = "un_close", **overrides) -> dict:
@@ -60,6 +60,7 @@ def test_scores_are_recomputed_not_trusted() -> None:
         "amenities",
         "lease",
         "trust",
+        "room_type",
     }
 
 
@@ -138,6 +139,18 @@ def test_false_closest_claim_replaces_copy() -> None:
     )
     assert "closest" not in bundles[0]["why"].lower()
     assert any("unverified explanation" in warning for warning in warnings)
+
+
+def test_amenity_synonyms_are_checked() -> None:
+    with_gym = make_unit("un_gym", amenities=["wifi", "gym"])
+    without_gym = make_unit("un_no_gym", amenities=["wifi"])
+    with_lift = make_unit("un_lift", amenities=["lift"])
+    without_aircon = make_unit("un_no_ac", amenities=["wifi"])
+
+    assert claims_missing_amenity("Fitness center included", with_gym) is False
+    assert claims_missing_amenity("Fitness center included", without_gym) is True
+    assert claims_missing_amenity("Elevator access", with_lift) is False
+    assert claims_missing_amenity("Easy access to campus", without_aircon) is False
 
 
 def test_unknown_roommates_are_dropped() -> None:

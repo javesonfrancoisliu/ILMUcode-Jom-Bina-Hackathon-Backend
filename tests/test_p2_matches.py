@@ -1,8 +1,8 @@
-"""Postgres-backed test for the match HTTP route on the rules-only path.
+"""Postgres-backed tests for the match HTTP route and run diagnostics.
 
 Covers the full contract: ``202`` -> poll -> complete bundles -> bundle detail
--> ownership, plus run reuse. It also seeds an incomplete but ``matchable``
-student to prove they are skipped instead of crashing candidate validation.
+-> ownership, run reuse, unit-only bundles when there are no roommates, and a
+missing student profile becoming ``needs_input`` instead of a failed run.
 """
 
 from __future__ import annotations
@@ -13,11 +13,11 @@ import sys
 
 import pytest
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import select, text
+from sqlalchemy import select, text, update
 
 from app.features.auth import clear_jwks_cache
 from app.main import create_app
-from app.models import StudentProfile, Unit, User
+from app.models import MatchRun, StudentProfile, Unit, User
 from app.shared import Settings, create_engine_and_sessionmaker
 from tests.test_p2_contacts import (
     _generate_rsa_jwk_pair,
@@ -40,13 +40,7 @@ def _app_settings(database_url: str) -> Settings:
     )
 
 
-async def test_match_http_flow_skips_incomplete_roommates(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    clear_jwks_cache()
-    base_url = Settings().database_url
-    await _postgres_or_skip(base_url)
-
+async def _seed_demo(base_url: str) -> None:
     engine, session_maker = create_engine_and_sessionmaker(base_url)
     try:
         async with session_maker() as session, session.begin():
@@ -68,6 +62,15 @@ async def test_match_http_flow_skips_incomplete_roommates(
         check=True,
         env=env,
     )
+
+
+async def test_match_http_flow_skips_incomplete_roommates(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clear_jwks_cache()
+    base_url = Settings().database_url
+    await _postgres_or_skip(base_url)
+    await _seed_demo(base_url)
 
     engine, session_maker = create_engine_and_sessionmaker(base_url)
     try:
@@ -150,3 +153,98 @@ async def test_match_http_flow_skips_incomplete_roommates(
         assert reused.status_code == 202
         assert reused.json()["reused"] is True
         assert reused.json()["run_id"] == run_id
+
+    engine, session_maker = create_engine_and_sessionmaker(base_url)
+    try:
+        async with session_maker() as session:
+            run = await session.get(MatchRun, run_id)
+            assert run is not None
+            assert run.diagnostics["bundle_count"] == 3
+            assert isinstance(run.diagnostics["warnings"], list)
+            assert isinstance(run.diagnostics["rewrite_count"], int)
+    finally:
+        await engine.dispose()
+
+
+async def test_match_without_roommates_returns_unit_only_bundles(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clear_jwks_cache()
+    base_url = Settings().database_url
+    await _postgres_or_skip(base_url)
+    await _seed_demo(base_url)
+
+    engine, session_maker = create_engine_and_sessionmaker(base_url)
+    try:
+        async with session_maker() as session, session.begin():
+            aina_id = await session.scalar(
+                select(User.id).where(User.email == "aina@student.demo")
+            )
+            assert aina_id is not None
+            await session.execute(
+                update(StudentProfile)
+                .where(StudentProfile.user_id != aina_id)
+                .values(matchable=False)
+            )
+    finally:
+        await engine.dispose()
+
+    private_key, jwks_payload = _generate_rsa_jwk_pair()
+    monkeypatch.setattr("jwt.jwks_client.PyJWKClient.fetch_data", lambda self: jwks_payload)
+    aina = _auth(private_key, "demo_student_aina")
+
+    app = create_app(settings=_app_settings(base_url))
+    async with (
+        app.router.lifespan_context(app),
+        AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client,
+    ):
+        started = await client.post(
+            "/api/v1/matches/run",
+            headers=aina,
+            json={"force_refresh": True},
+        )
+        assert started.status_code == 202
+        run_id = started.json()["run_id"]
+
+        completed = await client.get(f"/api/v1/matches/runs/{run_id}", headers=aina)
+        assert completed.status_code == 200
+        body = completed.json()
+        assert body["status"] == "complete"
+        assert len(body["bundles"]) == 3
+        assert all(bundle["roommate_ids"] == [] for bundle in body["bundles"])
+        assert all(bundle["roommate_fit"] == 0 for bundle in body["bundles"])
+
+
+async def test_match_without_profile_returns_needs_input(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clear_jwks_cache()
+    base_url = Settings().database_url
+    await _postgres_or_skip(base_url)
+
+    private_key, jwks_payload = _generate_rsa_jwk_pair()
+    monkeypatch.setattr("jwt.jwks_client.PyJWKClient.fetch_data", lambda self: jwks_payload)
+    newbie = _auth(private_key, "demo_student_newbie")
+
+    app = create_app(settings=_app_settings(base_url))
+    async with (
+        app.router.lifespan_context(app),
+        AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client,
+    ):
+        started = await client.post(
+            "/api/v1/matches/run",
+            headers=newbie,
+            json={"force_refresh": True},
+        )
+        assert started.status_code == 202
+        run_id = started.json()["run_id"]
+
+        polled = await client.get(f"/api/v1/matches/runs/{run_id}", headers=newbie)
+        assert polled.status_code == 200
+        body = polled.json()
+        assert body["status"] == "needs_input"
+        assert len(body["missing_info"]) == 4
+
+        profile = await client.get("/api/v1/me/profile", headers=newbie)
+        assert profile.status_code == 200
+        assert profile.json()["university"] is None

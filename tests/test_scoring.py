@@ -73,9 +73,29 @@ def test_amenities_score_uses_preferred_overlap() -> None:
 
 def test_unit_fit_breakdown_shape_and_bounds() -> None:
     fit, breakdown = unit_fit(make_profile(), make_unit())
-    assert set(breakdown) == {"budget", "commute", "amenities", "lease", "trust"}
+    assert set(breakdown) == {
+        "budget",
+        "commute",
+        "amenities",
+        "lease",
+        "trust",
+        "room_type",
+    }
     assert 0 <= fit <= 100
     assert all(0 <= value <= 100 for value in breakdown.values())
+
+
+def test_room_type_preference_affects_unit_fit() -> None:
+    profile = make_profile()
+    single = make_unit("un_single", room_type="single")
+    sharing = make_unit("un_sharing", room_type="sharing")
+
+    single_fit, single_breakdown = unit_fit(profile, single)
+    sharing_fit, sharing_breakdown = unit_fit(profile, sharing)
+
+    assert single_fit > sharing_fit
+    assert single_breakdown["room_type"] == 100
+    assert sharing_breakdown["room_type"] < 50
 
 
 def test_roommate_hard_filters() -> None:
@@ -139,6 +159,17 @@ def test_fallback_respects_preferred_roommate_gender() -> None:
     selected = {rid for bundle in bundles for rid in bundle["roommate_ids"]}
 
     assert "stu_haziq" not in selected  # male roommate
+
+
+def test_fallback_bundles_work_without_roommates() -> None:
+    profile = make_profile()
+    units = rank_units(profile, unit_set(), 8)
+
+    bundles = fallback_bundles(profile, units, [], max_bundles=3)
+
+    assert len(bundles) == 3
+    assert all(bundle["roommate_ids"] == [] for bundle in bundles)
+    assert all(bundle["roommate_fit"] == 0 for bundle in bundles)
 
 
 def test_band_thresholds() -> None:

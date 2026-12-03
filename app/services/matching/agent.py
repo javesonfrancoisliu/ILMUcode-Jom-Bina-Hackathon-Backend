@@ -18,6 +18,7 @@ from app.services.matching.schemas import (
     StudentProfileView,
     UnitCandidate,
 )
+from app.services.matching.scoring import commute_km, commute_minutes
 from app.services.matching.tools import TOOL_SPECS, MatchTools
 from app.shared.config import Settings
 
@@ -42,7 +43,8 @@ HARD RULES
 7. Comparisons and superlatives (cheapest, priciest, closest, best) must be
    true across the candidates provided in this run. If unsure, use neutral
    wording or omit the comparison. Never compare against listings that are not
-   in the candidate list.
+   in the candidate list. The comparison_facts block is precomputed from this
+   exact list; use it for any cheapest/priciest/nearest claim.
 8. Output ONLY a JSON object matching this schema, with no prose or fences:
 {
   "bundles": [
@@ -69,6 +71,50 @@ about trade-offs, and grounded only in the candidate facts. When comparing,
 name the alternative and the number that justifies it."""
 
 
+def _comparison_facts(
+    profile: StudentProfileView, units: list[UnitCandidate]
+) -> dict[str, Any]:
+    if not units:
+        return {}
+    rents = [unit.rent_sen for unit in units]
+    cheapest = min(units, key=lambda unit: unit.rent_sen)
+    priciest = max(units, key=lambda unit: unit.rent_sen)
+    upfront = {
+        unit.unit_id: unit.rent_sen * (1 + unit.deposit_months) for unit in units
+    }
+    distances: dict[str, float] = {}
+    for unit in units:
+        distance = (
+            unit.commute_km
+            if unit.commute_km is not None
+            else commute_km(profile, unit)
+        )
+        if distance is not None:
+            distances[unit.unit_id] = distance
+    nearest_id = (
+        min(distances, key=lambda unit_id: distances[unit_id]) if distances else None
+    )
+    nearest_minutes: int | None = None
+    if nearest_id is not None:
+        nearest = next(unit for unit in units if unit.unit_id == nearest_id)
+        nearest_minutes = (
+            nearest.commute_minutes
+            if nearest.commute_minutes is not None
+            else commute_minutes(profile, nearest)
+        )
+    return {
+        "unit_count": len(units),
+        "rent_min_sen": min(rents),
+        "rent_max_sen": max(rents),
+        "cheapest_unit_id": cheapest.unit_id,
+        "priciest_unit_id": priciest.unit_id,
+        "nearest_unit_id": nearest_id,
+        "nearest_commute_minutes": nearest_minutes,
+        "upfront_min_sen": min(upfront.values()),
+        "upfront_max_sen": max(upfront.values()),
+    }
+
+
 def _dumps(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, default=str)
 
@@ -91,6 +137,7 @@ def build_messages(
         },
         "candidate_units": [u.public() for u in units],
         "candidate_roommates": [r.public() for r in roommates],
+        "comparison_facts": _comparison_facts(profile, units),
     }
     user = (
         "Here is the run input. Use the tools if you need to narrow the lists.\n\n"

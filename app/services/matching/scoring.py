@@ -21,11 +21,12 @@ from app.services.matching.schemas import (
 )
 
 UNIT_WEIGHTS: dict[str, int] = {
-    "budget": 30,
+    "budget": 25,
     "commute": 20,
     "amenities": 20,
     "lease": 15,
-    "trust": 15,
+    "trust": 10,
+    "room_type": 10,
 }
 
 ROOMMATE_WEIGHTS: dict[str, int] = {
@@ -60,6 +61,13 @@ AMENITY_ALIASES: dict[str, str] = {
     "laundry": "washer",
     "covered parking": "parking",
     "car park": "parking",
+}
+
+ROOM_TYPE_COMPAT: dict[str, dict[str, int]] = {
+    "single": {"single": 100, "master": 85, "sharing": 25},
+    "master": {"master": 100, "single": 70, "sharing": 25},
+    "sharing": {"sharing": 100, "single": 30, "master": 30},
+    "any": {"single": 80, "master": 80, "sharing": 80},
 }
 
 
@@ -144,6 +152,16 @@ def amenities_score(profile: StudentProfileView, unit: UnitCandidate) -> int:
     return _clamp(100 * len(wanted & have) / len(wanted))
 
 
+def room_type_score(profile: StudentProfileView, unit: UnitCandidate) -> int:
+    wanted = _norm(profile.prefs.room_type)
+    actual = _norm(unit.room_type)
+    if not wanted or not actual:
+        return 70
+    if wanted == actual:
+        return 100
+    return ROOM_TYPE_COMPAT.get(wanted, {}).get(actual, 50)
+
+
 def lease_score(profile: StudentProfileView, unit: UnitCandidate) -> int:
     score = 100.0
     if unit.min_lease_months > profile.lease_months:
@@ -207,6 +225,7 @@ def unit_fit(profile: StudentProfileView, unit: UnitCandidate) -> tuple[int, dic
         "amenities": amenities_score(profile, unit),
         "lease": lease_score(profile, unit),
         "trust": trust_score(unit),
+        "room_type": room_type_score(profile, unit),
     }
     total = sum(breakdown[key] * UNIT_WEIGHTS[key] for key in UNIT_WEIGHTS) / 100
     return _clamp(total), breakdown
@@ -379,6 +398,10 @@ def _deterministic_tradeoffs(
         out.append("Fewer than 3 photos")
     if unit.gender_policy != "any":
         out.append(f"{unit.gender_policy.title()}-only unit")
+    if room_type_score(profile, unit) < 50:
+        out.append(
+            f"Room type is {unit.room_type or 'unspecified'}, not {profile.prefs.room_type}"
+        )
     return out[:4]
 
 

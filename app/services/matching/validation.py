@@ -17,6 +17,7 @@ from app.services.matching.schemas import (
     UnitCandidate,
 )
 from app.services.matching.scoring import (
+    AMENITY_ALIASES,
     _deterministic_tradeoffs,
     _deterministic_verify,
     _deterministic_why,
@@ -34,23 +35,35 @@ CONTACT_PATTERNS = [
 
 # Amenity words that may appear in explanations. If the model claims one the
 # unit does not list, we discard its prose instead of risking a false claim.
+CANONICAL_AMENITIES = (
+    "wifi",
+    "parking",
+    "aircon",
+    "washer",
+    "gym",
+    "pool",
+    "security",
+    "furnished",
+    "kitchen",
+    "balcony",
+    "lift",
+)
+
 AMENITY_WORDS: dict[str, str] = {
-    "wifi": "wifi",
-    "wi-fi": "wifi",
-    "parking": "parking",
-    "aircon": "aircon",
-    "air-conditioned": "aircon",
-    "air conditioned": "aircon",
-    "washer": "washer",
-    "washing machine": "washer",
-    "gym": "gym",
-    "pool": "pool",
-    "security": "security",
-    "furnished": "furnished",
-    "kitchen": "kitchen",
-    "balcony": "balcony",
-    "lift": "lift",
+    **AMENITY_ALIASES,
+    **{name: name for name in CANONICAL_AMENITIES},
+    "fitness center": "gym",
+    "fitness centre": "gym",
+    "elevator": "lift",
+    "guard": "security",
+    "gated": "security",
+    "fully furnished": "furnished",
 }
+
+
+def _contains_phrase(text: str, phrase: str) -> bool:
+    pattern = rf"(?<![a-z0-9]){re.escape(phrase)}(?![a-z0-9])"
+    return re.search(pattern, text) is not None
 
 
 PRICE_SUPERLATIVES: dict[str, str] = {
@@ -126,7 +139,7 @@ def claims_missing_amenity(text: str, unit: UnitCandidate) -> bool:
     lowered = text.lower()
     have = {a.strip().lower() for a in unit.amenities}
     for word, canonical in AMENITY_WORDS.items():
-        if word in lowered and canonical not in have:
+        if _contains_phrase(lowered, word) and canonical not in have:
             return True
     return False
 

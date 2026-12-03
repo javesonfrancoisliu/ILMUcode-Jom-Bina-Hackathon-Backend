@@ -204,7 +204,18 @@ async def run_match(
 
     resolved = await resolve_student(session, student_id=student_id, email=email)
     if resolved is None:
-        raise ValueError("student not found")
+        if student_id:
+            user = await session.scalar(select(User).where(User.id == student_id))
+        elif email:
+            user = await session.scalar(select(User).where(User.email == email))
+        else:
+            user = None
+        if user is None:
+            raise ValueError("student not found")
+        profile = StudentProfile(user_id=user.id)
+        session.add(profile)
+        await session.flush()
+        resolved = (user, profile)
     user, profile = resolved
 
     run: MatchRun
@@ -221,6 +232,7 @@ async def run_match(
         run.status = "running"
         run.steps = []
         run.error = None
+        run.diagnostics = {}
         run.finished_at = None
     await session.flush()
 
@@ -238,6 +250,12 @@ async def run_match(
             run.steps = list(steps)
             run.finished_at = utcnow()
             run.latency_ms = int((time.perf_counter() - started) * 1000)
+            run.diagnostics = {
+                "fallback_reason": None,
+                "warnings": [],
+                "rewrite_count": 0,
+                "bundle_count": 0,
+            }
             await session.commit()
             questions = [REQUIRED_FIELDS[key] for key in missing]
             return MatchResult(
@@ -295,12 +313,18 @@ async def run_match(
         ranked_units = rank_units(student, units, settings.match_top_units)
         ranked_roommates = rank_roommates(student, roommates, settings.match_top_roommates)
 
-        if not ranked_units or not ranked_roommates:
+        if not ranked_units:
             add_step("No match at current filters", "failed")
             run.status = "no_match"
             run.steps = list(steps)
             run.finished_at = utcnow()
             run.latency_ms = int((time.perf_counter() - started) * 1000)
+            run.diagnostics = {
+                "fallback_reason": None,
+                "warnings": [],
+                "rewrite_count": 0,
+                "bundle_count": 0,
+            }
             await session.commit()
             relax = [value for value in RELAXATIONS.values()]
             return MatchResult(
@@ -383,6 +407,25 @@ async def run_match(
         run.finished_at = utcnow()
         if fallback_reason and not used_llm:
             run.error = None
+        rewrite_count = sum(1 for warning in warnings if "Replaced" in warning)
+        run.diagnostics = {
+            "fallback_reason": fallback_reason,
+            "warnings": list(warnings),
+            "rewrite_count": rewrite_count,
+            "bundle_count": len(bundles),
+        }
+        logger.info(
+            "match run complete: run_id=%s fallback=%s fallback_reason=%s tokens=%s "
+            "latency_ms=%s bundles=%s warnings=%s rewrite_rate=%.2f",
+            run.id,
+            run.fallback,
+            fallback_reason,
+            run.tokens or {},
+            run.latency_ms,
+            len(bundles),
+            len(warnings),
+            rewrite_count / max(len(bundles), 1),
+        )
         await session.flush()
         await session.commit()
 

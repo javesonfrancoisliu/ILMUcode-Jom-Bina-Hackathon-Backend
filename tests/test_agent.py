@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from types import SimpleNamespace
 
 import pytest
 
@@ -14,6 +15,7 @@ from app.services.matching.agent import (
 )
 from app.services.matching.scoring import rank_roommates, rank_units
 from app.services.matching.tools import MatchTools
+from app.services.matching.validation import validate_bundles
 from app.shared.config import Settings
 from tests.helpers import make_profile, roommate_set, unit_set
 
@@ -123,3 +125,109 @@ def test_parse_output_normalizes_minor_schema_overages() -> None:
     assert len(output.bundles[0].roommate_ids) == 2
     assert output.bundles[0].score_breakdown == {"budget": 100, "commute": 90}
     assert len(output.missing_info) == 5
+
+
+def test_build_messages_includes_comparison_facts() -> None:
+    profile = make_profile()
+    units = rank_units(profile, unit_set(), 8)
+    roommates = rank_roommates(profile, roommate_set(), 12)
+
+    messages = build_messages(profile, units, roommates)
+    user = messages[1]["content"]
+    start = user.index("<run_input>") + len("<run_input>")
+    end = user.index("</run_input>")
+    facts = json.loads(user[start:end].strip())["comparison_facts"]
+
+    assert facts["unit_count"] == len(units)
+    assert facts["rent_min_sen"] == min(unit.rent_sen for unit in units)
+    assert facts["rent_max_sen"] == max(unit.rent_sen for unit in units)
+    assert facts["cheapest_unit_id"] == min(units, key=lambda unit: unit.rent_sen).unit_id
+    assert facts["priciest_unit_id"] == max(units, key=lambda unit: unit.rent_sen).unit_id
+    assert facts["nearest_unit_id"] is not None
+    assert facts["upfront_min_sen"] <= facts["upfront_max_sen"]
+
+
+class _FakeResponse:
+    def __init__(self, content: str) -> None:
+        self.choices = [
+            SimpleNamespace(message=SimpleNamespace(content=content, tool_calls=None))
+        ]
+        self.usage = SimpleNamespace(
+            prompt_tokens=10,
+            completion_tokens=20,
+            total_tokens=30,
+        )
+
+
+@pytest.mark.asyncio
+async def test_llm_output_is_normalized_and_fact_checked(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def bundle(unit_id: str) -> dict[str, object]:
+        return {
+            "unit_id": unit_id,
+            "roommate_ids": ["stu_nurul", "stu_priya", "stu_ghost"],
+            "unit_fit": 120,
+            "roommate_fit": 120,
+            "score": 150,
+            "why": "Priciest option. Free gym! Call +60123456789.",
+            "tradeoffs": ["a", "b", "c", "d", "e"],
+            "verify_next": ["a", "b", "c", "d", "e"],
+            "score_breakdown": {"budget": 120},
+        }
+
+    payload = {
+        "bundles": [
+            bundle("un_close"),
+            bundle("un_cheap"),
+            bundle("un_far"),
+            bundle("un_male"),
+        ],
+        "missing_info": ["a", "b", "c", "d", "e", "f"],
+    }
+
+    async def fake_complete(
+        self: object,
+        *args: object,
+        **kwargs: object,
+    ) -> _FakeResponse:
+        return _FakeResponse(json.dumps(payload))
+
+    monkeypatch.setattr(
+        "app.services.matching.agent.DeepSeekClient.complete",
+        fake_complete,
+    )
+    settings = Settings(
+        deepseek_api_key="sk-test",
+        match_agent_enabled=True,
+        match_timeout_seconds=5,
+    )
+    profile = make_profile()
+    units = rank_units(profile, unit_set(), 8)
+    roommates = rank_roommates(profile, roommate_set(), 12)
+
+    output, usage, reason = await rank_with_llm(profile, units, roommates, settings)
+
+    assert reason is None
+    assert output is not None
+    assert usage["total_tokens"] == 30
+    assert len(output.bundles) == 3
+    assert output.bundles[0].score == 100
+    assert len(output.bundles[0].why) <= 320
+    assert len(output.bundles[0].tradeoffs) == 4
+    assert len(output.bundles[0].roommate_ids) == 2
+
+    validated, warnings = validate_bundles(
+        profile,
+        units,
+        roommates,
+        [bundle.model_dump() for bundle in output.bundles],
+        3,
+    )
+
+    assert len(validated) == 3
+    assert any("unverified explanation" in warning for warning in warnings)
+    assert "+60" not in validated[0]["why"]
+    assert "gym" not in validated[0]["why"].lower()
+    known = {roommate.student_id for roommate in roommates}
+    assert set(validated[0]["roommate_ids"]) <= known
