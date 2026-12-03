@@ -45,6 +45,12 @@ async def get_current_user(
     settings: Annotated[Settings, Depends(get_app_settings)],
 ) -> User:
     claims = await verify_clerk_token(token, settings)
+    if len(claims.sub) > 128 or (claims.email is not None and len(claims.email) > 255):
+        raise AppError(
+            status_code=401,
+            code="UNAUTHORIZED",
+            message="Token claims exceed supported lengths.",
+        )
     session_maker = _get_session_maker(request)
     async with session_maker() as auth_db:
         user = await auth_db.scalar(select(User).where(User.clerk_user_id == claims.sub))

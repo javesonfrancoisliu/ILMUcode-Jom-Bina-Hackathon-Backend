@@ -1,4 +1,5 @@
 import json
+from datetime import date
 from typing import Annotated, cast
 
 import pytest
@@ -6,10 +7,22 @@ import structlog.testing
 from fastapi import APIRouter, Depends, HTTPException
 from httpx import ASGITransport, AsyncClient
 from pydantic import BaseModel, field_validator
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from app.main import create_app
-from app.shared import AppError, Settings, get_db, get_settings
+from app.shared import (
+    AgentProfile,
+    AppError,
+    Property,
+    Settings,
+    Unit,
+    User,
+    create_engine_and_sessionmaker,
+    get_db,
+    get_settings,
+    new_id,
+)
 
 
 def _assert_error_envelope(
@@ -46,7 +59,51 @@ async def test_healthz_trace_id_generation_forwarding_and_invalid_fallback() -> 
 
 
 async def test_public_stats_returns_counts() -> None:
-    app = create_app()
+    base_settings = Settings()
+    engine, session_maker = create_engine_and_sessionmaker(base_settings.database_url)
+    try:
+        async with session_maker() as session, session.begin():
+            await session.execute(text("TRUNCATE TABLE users CASCADE"))
+            agent_id = new_id("usr")
+            session.add(
+                User(
+                    id=agent_id,
+                    clerk_user_id="stats_agent_01",
+                    role="agent",
+                    email="stats_agent@agent.demo",
+                    status="active",
+                )
+            )
+            await session.flush()
+            session.add(AgentProfile(user_id=agent_id, display_name="Stats Agent"))
+            await session.flush()
+            property_id = new_id("prp")
+            session.add(Property(id=property_id, agent_id=agent_id, area="Sunway", verified=True))
+            await session.flush()
+            session.add_all(
+                [
+                    Unit(
+                        id=new_id("un"),
+                        property_id=property_id,
+                        title="Published Unit",
+                        rent_sen=60000,
+                        available_from=date(2026, 7, 1),
+                        status="published",
+                    ),
+                    Unit(
+                        id=new_id("un"),
+                        property_id=property_id,
+                        title="Draft Unit",
+                        rent_sen=60000,
+                        available_from=date(2026, 7, 1),
+                        status="draft",
+                    ),
+                ]
+            )
+    finally:
+        await engine.dispose()
+
+    app = create_app(settings=Settings(database_url=base_settings.database_url))
     async with (
         app.router.lifespan_context(app),
         AsyncClient(
@@ -56,10 +113,7 @@ async def test_public_stats_returns_counts() -> None:
     ):
         response = await client.get("/api/v1/stats/public")
     assert response.status_code == 200
-    body = response.json()
-    assert set(body.keys()) == {"units_count", "agents_count"}
-    assert isinstance(body["units_count"], int)
-    assert isinstance(body["agents_count"], int)
+    assert response.json() == {"units_count": 1, "agents_count": 1}
 
 
 async def test_http_exception_envelope_and_header_propagation() -> None:

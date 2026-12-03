@@ -41,7 +41,7 @@ def _get_listing_limit(request: Request) -> int:
 async def get_public_units_route(
     db: Annotated[AsyncSession, Depends(get_db)],
     area: str | None = None,
-    max_rent_sen: Annotated[int | None, Query(gt=0)] = None,
+    max_rent_sen: Annotated[int | None, Query(gt=0, le=2_147_483_647)] = None,
     gender_policy: GenderPolicy | None = None,
     available_before: date | None = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 20,

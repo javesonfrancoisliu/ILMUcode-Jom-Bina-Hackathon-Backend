@@ -484,3 +484,90 @@ async def test_suspended_placeholder_user_with_colliding_email_still_gets_403(
         )
     assert res.status_code == 403
     _assert_error_envelope(res.json(), "FORBIDDEN", res.headers.get("x-trace-id"))
+
+
+async def test_active_email_collision_returns_409_and_oversized_sub_returns_401(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clear_jwks_cache()
+    base_settings = Settings()
+    await _reset_and_seed_auth_users(base_settings.database_url)
+
+    private_key, jwks_payload = _generate_rsa_jwk_pair()
+    monkeypatch.setattr(
+        "jwt.jwks_client.PyJWKClient.fetch_data",
+        lambda self: jwks_payload,
+    )
+
+    engine, session_maker = create_engine_and_sessionmaker(base_settings.database_url)
+    try:
+        async with session_maker() as session, session.begin():
+            session.add(
+                User(
+                    id=new_id("usr"),
+                    clerk_user_id="clerk_active_placeholder",
+                    role="student",
+                    email="clerk_active_placeholder@users.clerk.local",
+                    status="active",
+                )
+            )
+    finally:
+        await engine.dispose()
+
+    settings = Settings(
+        database_url=base_settings.database_url,
+        clerk_jwks_url="https://clerk.test/.well-known/jwks.json",
+        clerk_issuer="https://clerk.test",
+    )
+    app = create_app(settings=settings)
+    new_user_collision_token = _sign_token(
+        private_key,
+        sub="clerk_brand_new_999",
+        email="student01@student.demo",
+    )
+    sync_collision_token = _sign_token(
+        private_key,
+        sub="clerk_active_placeholder",
+        email="student01@student.demo",
+    )
+    oversized_sub_token = _sign_token(private_key, sub="x" * 129)
+
+    async with (
+        app.router.lifespan_context(app),
+        AsyncClient(
+            transport=ASGITransport(app=app),
+            base_url="http://test",
+        ) as client,
+    ):
+        insert_conflict = await client.get(
+            "/api/v1/me",
+            headers={"Authorization": f"Bearer {new_user_collision_token}"},
+        )
+        assert insert_conflict.status_code == 409
+        _assert_error_envelope(
+            insert_conflict.json(),
+            "CONFLICT",
+            insert_conflict.headers.get("x-trace-id"),
+        )
+
+        sync_conflict = await client.get(
+            "/api/v1/me",
+            headers={"Authorization": f"Bearer {sync_collision_token}"},
+        )
+        assert sync_conflict.status_code == 409
+        _assert_error_envelope(
+            sync_conflict.json(),
+            "CONFLICT",
+            sync_conflict.headers.get("x-trace-id"),
+        )
+
+        oversized_res = await client.get(
+            "/api/v1/me",
+            headers={"Authorization": f"Bearer {oversized_sub_token}"},
+        )
+        assert oversized_res.status_code == 401
+        _assert_error_envelope(
+            oversized_res.json(),
+            "UNAUTHORIZED",
+            oversized_res.headers.get("x-trace-id"),
+        )

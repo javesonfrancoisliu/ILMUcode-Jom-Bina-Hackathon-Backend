@@ -284,23 +284,22 @@ async def get_public_unit(db: AsyncSession, unit_id: str) -> PublicUnitDetail:
     return PublicUnitDetail(**summary.model_dump())
 
 
-async def _ensure_agent_profile(db: AsyncSession, agent_user: User) -> None:
+async def _ensure_agent_profile(db: AsyncSession, agent_user: User) -> AgentProfile:
     existing = await db.scalar(
         select(AgentProfile).where(AgentProfile.user_id == agent_user.id)
     )
     if existing is not None:
-        return
+        return existing
     display_name = agent_user.email.split("@", 1)[0][:120] or "Agent"
+    profile = AgentProfile(
+        user_id=agent_user.id,
+        display_name=display_name,
+        agency_name="Independent",
+        ren_number="PENDING",
+    )
     try:
         async with db.begin_nested():
-            db.add(
-                AgentProfile(
-                    user_id=agent_user.id,
-                    display_name=display_name,
-                    agency_name="Independent",
-                    ren_number="PENDING",
-                )
-            )
+            db.add(profile)
             await db.flush()
     except IntegrityError:
         found = await db.scalar(
@@ -308,6 +307,8 @@ async def _ensure_agent_profile(db: AsyncSession, agent_user: User) -> None:
         )
         if found is None:
             raise
+        return found
+    return profile
 
 
 async def create_property(
@@ -315,7 +316,7 @@ async def create_property(
     agent_user: User,
     payload: PropertyCreate,
 ) -> PropertyOut:
-    await _ensure_agent_profile(db, agent_user)
+    agent_profile = await _ensure_agent_profile(db, agent_user)
     property_record = Property(
         id=new_id("prp"),
         agent_id=agent_user.id,
@@ -324,6 +325,7 @@ async def create_property(
         address_private=payload.address_private.strip(),
         lat=Decimal(str(payload.lat)),
         lng=Decimal(str(payload.lng)),
+        verified=agent_profile.verified_at is not None,
     )
     db.add(property_record)
     await db.commit()
@@ -380,29 +382,36 @@ async def add_unit_photo(
     agent_user_id: str,
     payload: PhotoCreate,
 ) -> PhotoOut:
-    unit = await get_owned_unit(db, unit_id, agent_user_id)
-    existing_photo_id = await db.scalar(
-        select(UnitPhoto.id).where(
-            UnitPhoto.unit_id == unit.id,
-            UnitPhoto.position == payload.position,
+    async with db.begin():
+        unit = await db.scalar(
+            select(Unit)
+            .join(Property, Property.id == Unit.property_id)
+            .where(Unit.id == unit_id, Property.agent_id == agent_user_id)
+            .with_for_update()
         )
-    )
-    if existing_photo_id is not None:
-        raise AppError(
-            status_code=409,
-            code="CONFLICT",
-            message="Photo position already exists for this unit.",
-            details={"position": payload.position},
+        if unit is None:
+            raise AppError(status_code=404, code="NOT_FOUND", message="Unit not found.")
+        existing_photo_id = await db.scalar(
+            select(UnitPhoto.id).where(
+                UnitPhoto.unit_id == unit.id,
+                UnitPhoto.position == payload.position,
+            )
         )
-    photo = UnitPhoto(
-        id=new_id("pho"),
-        unit_id=unit.id,
-        url=payload.url.strip(),
-        position=payload.position,
-    )
-    db.add(photo)
-    await db.commit()
-    await db.refresh(photo)
+        if existing_photo_id is not None:
+            raise AppError(
+                status_code=409,
+                code="CONFLICT",
+                message="Photo position already exists for this unit.",
+                details={"position": payload.position},
+            )
+        photo = UnitPhoto(
+            id=new_id("pho"),
+            unit_id=unit.id,
+            url=payload.url.strip(),
+            position=payload.position,
+        )
+        db.add(photo)
+        await db.flush()
     return _to_photo_out(photo)
 
 

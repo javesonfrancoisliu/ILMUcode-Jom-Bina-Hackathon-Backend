@@ -438,6 +438,39 @@ async def test_agent_crud_photos_dashboard_ownership_and_guards(
         assert prop_body["id"].startswith("prp_")
         assert prop_body["area"] == "Subang Jaya"
         assert prop_body["public_address"] == "Residensi Test Public"
+        assert prop_body["verified"] is True
+
+        new_agent_token = _sign_token(
+            private_key,
+            sub="clerk_fresh_agent_01",
+            email="fresh_agent@agent.demo",
+            public_metadata={"role": "agent"},
+        )
+        auto_profile_prop_res = await client.post(
+            "/api/v1/properties",
+            headers={"Authorization": f"Bearer {new_agent_token}"},
+            json={
+                "area": "Sunway",
+                "public_address": "Fresh Agent Tower",
+                "address_private": "Unit 1-1",
+                "lat": 3.065,
+                "lng": 101.605,
+            },
+        )
+        assert auto_profile_prop_res.status_code == 201
+        assert auto_profile_prop_res.json()["verified"] is False
+
+        overflow_unit_res = await client.post(
+            "/api/v1/units",
+            headers={"Authorization": f"Bearer {agent1_token}"},
+            json={
+                "property_id": prop_body["id"],
+                "title": "Overflow Rent",
+                "rent_sen": 2_147_483_648,
+                "available_from": "2026-09-01",
+            },
+        )
+        assert overflow_unit_res.status_code == 422
 
         create_unit_res = await client.post(
             "/api/v1/units",
@@ -529,14 +562,89 @@ async def test_agent_crud_photos_dashboard_ownership_and_guards(
         )
         assert agent_units_res.status_code == 200
         assert len(agent_units_res.json()["data"]) == 5
-        assert agent_units_res.json()["next_cursor"] is not None
+        next_cursor = agent_units_res.json()["next_cursor"]
+        assert next_cursor is not None
+        page2_res = await client.get(
+            "/api/v1/agent/units",
+            params={"limit": 5, "cursor": next_cursor},
+            headers={"Authorization": f"Bearer {agent1_token}"},
+        )
+        assert page2_res.status_code == 200
+        assert len(page2_res.json()["data"]) == 4
+        assert page2_res.json()["next_cursor"] is None
+        returned_ids = {
+            item["id"] for item in [*agent_units_res.json()["data"], *page2_res.json()["data"]]
+        }
+        assert len(returned_ids) == 9
+        assert all(item["area"] != "Subang" for item in page2_res.json()["data"])
+
+        assert (await client.get("/api/v1/agent/units")).status_code == 401
+        assert (
+            await client.get(
+                "/api/v1/agent/units",
+                headers={"Authorization": f"Bearer {student_token}"},
+            )
+        ).status_code == 403
+        assert (
+            await client.get(
+                "/api/v1/agent/units?cursor=bad-cursor",
+                headers={"Authorization": f"Bearer {agent1_token}"},
+            )
+        ).status_code == 422
+
+        assert (
+            await client.patch(
+                f"/api/v1/units/{unit_body['id']}",
+                json={"rent_sen": 70000},
+            )
+        ).status_code == 401
+        assert (
+            await client.patch(
+                f"/api/v1/units/{unit_body['id']}",
+                headers={"Authorization": f"Bearer {student_token}"},
+                json={"rent_sen": 70000},
+            )
+        ).status_code == 403
+        assert (
+            await client.patch(
+                f"/api/v1/units/{unit_body['id']}",
+                headers={"Authorization": f"Bearer {agent2_token}"},
+                json={"rent_sen": 70000},
+            )
+        ).status_code == 404
+        assert (
+            await client.patch(
+                f"/api/v1/units/{new_id('un')}",
+                headers={"Authorization": f"Bearer {agent1_token}"},
+                json={"rent_sen": 70000},
+            )
+        ).status_code == 404
+
+        assert (
+            await client.post(
+                f"/api/v1/units/{unit_body['id']}/photos",
+                headers={"Authorization": f"Bearer {agent2_token}"},
+                json={"url": "https://cdn.example.com/hijack.jpg", "position": 2},
+            )
+        ).status_code == 404
+        assert (
+            await client.post(
+                f"/api/v1/units/{new_id('un')}/photos",
+                headers={"Authorization": f"Bearer {agent1_token}"},
+                json={"url": "https://cdn.example.com/missing.jpg", "position": 2},
+            )
+        ).status_code == 404
 
     engine, session_maker = create_engine_and_sessionmaker(base_settings.database_url)
     try:
         async with session_maker() as session:
-            with pytest.raises(AppError):
+            with pytest.raises(AppError) as prop_exc:
                 await get_owned_property(session, ids["prop1_id"], ids["agent2_id"])
-            with pytest.raises(AppError):
+            assert prop_exc.value.status_code == 404
+            assert prop_exc.value.code == "NOT_FOUND"
+            with pytest.raises(AppError) as unit_exc:
                 await get_owned_unit(session, ids["published_sunway_id"], ids["agent2_id"])
+            assert unit_exc.value.status_code == 404
+            assert unit_exc.value.code == "NOT_FOUND"
     finally:
         await engine.dispose()

@@ -65,3 +65,19 @@ scores recomputed before `match_runs` / `match_bundles` are written.
 - Contact fields are only returned by `POST /units/{id}/contact-request`.
 - Quota violations return `402`.
 - `MATCH_AGENT_ENABLED=false` must still complete a match run.
+
+## Core API (P1)
+
+Implemented via `app/main.py`, `app/shared/`, and `app/features/{health,auth,units,quota,admin,billing}/` on top of `app/models/*`:
+
+- `GET /healthz`, `GET /api/v1/stats/public`, `GET /api/v1/me`
+- `GET /api/v1/units`, `GET /api/v1/units/{unit_id}` (public, zero contact PII)
+- `POST /api/v1/properties`, `POST /api/v1/units`, `PATCH /api/v1/units/{unit_id}`, `POST /api/v1/units/{unit_id}/photos`, `POST /api/v1/units/{unit_id}/publish` (`402 LISTING_LIMIT_REACHED`)
+- `GET /api/v1/agent/units`, `GET /api/v1/agent/dashboard`, `GET /api/v1/billing/plan`
+- `GET/PATCH /api/v1/admin/verifications`, `GET/PATCH /api/v1/admin/listings`
+
+```bash
+ruff check app/shared app/features app/main.py tests/test_p1_*.py
+mypy --follow-imports=silent app/shared app/features app/main.py tests/test_p1_*.py
+pytest -q
+```

@@ -280,6 +280,16 @@ async def test_admin_verifications_list_approve_reject_and_audit_log(
         assert audit_events[0]["action"] == "approve"
         assert audit_events[0]["entity_id"] == fixture["agent2_id"]
 
+        engine, session_maker = create_engine_and_sessionmaker(base_settings.database_url)
+        try:
+            async with session_maker() as session:
+                approved_verified = await session.scalar(
+                    select(Property.verified).where(Property.agent_id == fixture["agent2_id"])
+                )
+                assert approved_verified is True
+        finally:
+            await engine.dispose()
+
         with structlog.testing.capture_logs() as reject_logs:
             reject_res = await client.patch(
                 f"/api/v1/admin/verifications/{fixture['agent2_id']}",
@@ -290,6 +300,16 @@ async def test_admin_verifications_list_approve_reject_and_audit_log(
         assert reject_res.json()["verified_at"] is None
         reject_audit = [entry for entry in reject_logs if entry.get("event") == "admin_audit"]
         assert reject_audit[0]["action"] == "reject"
+
+        engine, session_maker = create_engine_and_sessionmaker(base_settings.database_url)
+        try:
+            async with session_maker() as session:
+                rejected_verified = await session.scalar(
+                    select(Property.verified).where(Property.agent_id == fixture["agent2_id"])
+                )
+                assert rejected_verified is False
+        finally:
+            await engine.dispose()
 
         missing_res = await client.patch(
             f"/api/v1/admin/verifications/{new_id('usr')}",
@@ -349,13 +369,54 @@ async def test_admin_listings_filter_moderate_and_404(
         assert pause_res.status_code == 200
         assert pause_res.json()["status"] == "paused"
 
-        republish_res = await client.patch(
-            f"/api/v1/admin/listings/{fixture['published_unit_id']}",
-            headers={"Authorization": f"Bearer {admin_token}"},
-            json={"status": "published", "note": "Approved"},
-        )
+        with structlog.testing.capture_logs() as pub_logs:
+            republish_res = await client.patch(
+                f"/api/v1/admin/listings/{fixture['published_unit_id']}",
+                headers={"Authorization": f"Bearer {admin_token}"},
+                json={"status": "published", "note": "Approved"},
+            )
         assert republish_res.status_code == 200
         assert republish_res.json()["status"] == "published"
+        pub_audit = [entry for entry in pub_logs if entry.get("event") == "admin_audit"]
+        assert len(pub_audit) == 1
+        assert pub_audit[0]["before"] == {"status": "paused"}
+        assert pub_audit[0]["after"] == {"status": "published"}
+
+        quota_app = create_app(
+            settings=Settings(
+                database_url=base_settings.database_url,
+                clerk_jwks_url="https://clerk.test/.well-known/jwks.json",
+                clerk_issuer="https://clerk.test",
+                free_listing_limit=2,
+            )
+        )
+        pause2_res = await client.patch(
+            f"/api/v1/admin/listings/{fixture['published_unit_id']}",
+            headers={"Authorization": f"Bearer {admin_token}"},
+            json={"status": "paused", "note": "Quota cap check"},
+        )
+        assert pause2_res.status_code == 200
+        async with (
+            quota_app.router.lifespan_context(quota_app),
+            AsyncClient(
+                transport=ASGITransport(app=quota_app),
+                base_url="http://test",
+            ) as quota_client,
+        ):
+            over_quota_res = await quota_client.patch(
+                f"/api/v1/admin/listings/{fixture['published_unit_id']}",
+                headers={"Authorization": f"Bearer {admin_token}"},
+                json={"status": "published"},
+            )
+            assert over_quota_res.status_code == 402
+            assert over_quota_res.json()["code"] == "LISTING_LIMIT_REACHED"
+
+        republish2_res = await client.patch(
+            f"/api/v1/admin/listings/{fixture['published_unit_id']}",
+            headers={"Authorization": f"Bearer {admin_token}"},
+            json={"status": "published"},
+        )
+        assert republish2_res.status_code == 200
 
         archive_res = await client.patch(
             f"/api/v1/admin/listings/{fixture['published_unit_id']}",

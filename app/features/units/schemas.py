@@ -7,13 +7,14 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from app.shared import GenderPolicy, UnitStatus
 
 AmenityTag = Annotated[str, Field(min_length=1, max_length=64)]
+PG_INT4_MAX = 2_147_483_647
 
 
 class PhotoCreate(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
 
     url: str = Field(min_length=1, max_length=500)
-    position: int = Field(default=0, ge=0)
+    position: int = Field(default=0, ge=0, le=PG_INT4_MAX)
 
     @field_validator("url")
     @classmethod
@@ -94,10 +95,10 @@ class UnitCreate(BaseModel):
 
     property_id: str = Field(min_length=1, max_length=48)
     title: str = Field(min_length=1, max_length=160)
-    rent_sen: int = Field(gt=0)
-    deposit_months: int = Field(default=2, ge=0)
+    rent_sen: int = Field(gt=0, le=PG_INT4_MAX)
+    deposit_months: int = Field(default=2, ge=0, le=PG_INT4_MAX)
     available_from: date
-    min_lease_months: int = Field(default=12, ge=1)
+    min_lease_months: int = Field(default=12, ge=1, le=PG_INT4_MAX)
     gender_policy: GenderPolicy = "any"
     room_type: str | None = Field(default=None, max_length=32)
     amenities: list[AmenityTag] = Field(default_factory=list, max_length=32)
@@ -107,10 +108,10 @@ class UnitUpdate(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
 
     title: str | None = Field(default=None, min_length=1, max_length=160)
-    rent_sen: int | None = Field(default=None, gt=0)
-    deposit_months: int | None = Field(default=None, ge=0)
+    rent_sen: int | None = Field(default=None, gt=0, le=PG_INT4_MAX)
+    deposit_months: int | None = Field(default=None, ge=0, le=PG_INT4_MAX)
     available_from: date | None = None
-    min_lease_months: int | None = Field(default=None, ge=1)
+    min_lease_months: int | None = Field(default=None, ge=1, le=PG_INT4_MAX)
     gender_policy: GenderPolicy | None = None
     room_type: str | None = Field(default=None, max_length=32)
     amenities: list[AmenityTag] | None = Field(default=None, max_length=32)

@@ -61,16 +61,26 @@ async def test_alembic_schema_and_demo_seed_idempotency() -> None:
             )
 
         _run_cli([sys.executable, "-m", "scripts.seed_demo"])
-        _run_cli([sys.executable, "-m", "scripts.seed_demo"])
-
         async with session_maker() as session:
-            users_count = await session.scalar(select(func.count(User.id)))
-            properties_count = await session.scalar(select(func.count(Property.id)))
-            units_count = await session.scalar(select(func.count(Unit.id)))
-            photos_count = await session.scalar(select(func.count(UnitPhoto.id)))
-            assert (users_count or 0) >= 9
-            assert (properties_count or 0) >= 2
-            assert (units_count or 0) >= 5
-            assert (photos_count or 0) >= 5
+            first_counts = (
+                int(await session.scalar(select(func.count(User.id))) or 0),
+                int(await session.scalar(select(func.count(Property.id))) or 0),
+                int(await session.scalar(select(func.count(Unit.id))) or 0),
+                int(await session.scalar(select(func.count(UnitPhoto.id))) or 0),
+            )
+
+        _run_cli([sys.executable, "-m", "scripts.seed_demo"])
+        async with session_maker() as session:
+            second_counts = (
+                int(await session.scalar(select(func.count(User.id))) or 0),
+                int(await session.scalar(select(func.count(Property.id))) or 0),
+                int(await session.scalar(select(func.count(Unit.id))) or 0),
+                int(await session.scalar(select(func.count(UnitPhoto.id))) or 0),
+            )
+        assert first_counts == second_counts
+        assert first_counts[0] >= 9
+        assert first_counts[1] >= 2
+        assert first_counts[2] >= 5
+        assert first_counts[3] >= 5
     finally:
         await engine.dispose()

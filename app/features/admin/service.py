@@ -7,7 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.features.quota import publish_unit
+from app.features.quota import publish_unit_in_tx
 from app.shared import AgentProfile, AppError, CursorPage, Property, Unit, UnitStatus, User
 
 AdminModerationStatus = Literal["paused", "published", "archived"]
@@ -242,20 +242,19 @@ async def moderate_listing(
                 message="Unit not found.",
             )
         unit, area, agent_id = row
-        previous_status = unit.status
         unit_title = unit.title
         unit_rent_sen = unit.rent_sen
-        if status != "published":
+        if status == "published":
+            _, previous_status = await publish_unit_in_tx(
+                db=db,
+                unit_id=unit_id,
+                agent_user_id=agent_id,
+                listing_limit=listing_limit,
+                allow_paused=True,
+            )
+        else:
+            previous_status = unit.status
             unit.status = status
-
-    if status == "published":
-        await publish_unit(
-            db=db,
-            unit_id=unit_id,
-            agent_user_id=agent_id,
-            listing_limit=listing_limit,
-            allow_paused=True,
-        )
 
     result = AdminListingOut(
         id=unit_id,
