@@ -11,7 +11,6 @@ import asyncio
 import json
 from typing import Any
 
-from app.config import Settings
 from app.services.matching.llm import DeepSeekClient, usage_of
 from app.services.matching.schemas import (
     LLMOutput,
@@ -20,6 +19,7 @@ from app.services.matching.schemas import (
     UnitCandidate,
 )
 from app.services.matching.tools import TOOL_SPECS, MatchTools
+from app.shared.config import Settings
 
 SYSTEM_PROMPT = """You are RentAja's student-housing matching agent for Malaysia.
 
@@ -49,7 +49,10 @@ HARD RULES
       "why": "max 320 chars, factual, mentions rent and commute if known",
       "tradeoffs": ["max 4 short strings"],
       "verify_next": ["max 4 short strings"],
-      "score_breakdown": {"budget": 0-100, "commute": 0-100, "amenities": 0-100, "lease": 0-100, "trust": 0-100}
+      "score_breakdown": {
+        "budget": 0-100, "commute": 0-100, "amenities": 0-100,
+        "lease": 0-100, "trust": 0-100
+      }
     }
   ],
   "missing_info": ["optional short strings"]
@@ -233,7 +236,7 @@ async def rank_with_llm(
                     return repaired, totals, None
                 return None, totals, f"schema_invalid: {error}"
 
-    except (TimeoutError, asyncio.TimeoutError):
+    except TimeoutError:
         return None, totals, "timeout"
     except Exception as exc:  # network / provider / auth
         return None, totals, f"llm_error: {type(exc).__name__}: {str(exc)[:200]}"

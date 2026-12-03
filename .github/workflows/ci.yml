@@ -13,7 +13,7 @@ jobs:
           python-version: "3.12"
           cache: pip
       - run: pip install -r requirements.txt
-      - run: ruff check app/shared app/features app/main.py tests/test_p1_health.py tests/test_p1_auth.py tests/test_p1_units.py tests/test_p1_quota.py tests/test_p1_admin_billing.py tests/test_p1_schema.py
+      - run: ruff check app/shared app/features app/services/matching app/main.py tests/test_p1_health.py tests/test_p1_auth.py tests/test_p1_units.py tests/test_p1_quota.py tests/test_p1_admin_billing.py tests/test_p1_schema.py
       - run: |
           python -c '
           import ast, pathlib, sys, tokenize
@@ -52,7 +52,7 @@ jobs:
           python-version: "3.12"
           cache: pip
       - run: pip install -r requirements.txt
-      - run: mypy --follow-imports=silent app/shared app/features app/main.py tests/test_p1_health.py tests/test_p1_auth.py tests/test_p1_units.py tests/test_p1_quota.py tests/test_p1_admin_billing.py tests/test_p1_schema.py
+      - run: mypy --follow-imports=silent app/shared app/features app/services/matching app/main.py tests/test_p1_health.py tests/test_p1_auth.py tests/test_p1_units.py tests/test_p1_quota.py tests/test_p1_admin_billing.py tests/test_p1_schema.py
 
   test:
     runs-on: ubuntu-latest

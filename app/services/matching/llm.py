@@ -6,7 +6,7 @@ from typing import Any
 
 from openai import AsyncOpenAI
 
-from app.config import Settings
+from app.shared.config import Settings
 
 
 class LLMUnavailable(RuntimeError):

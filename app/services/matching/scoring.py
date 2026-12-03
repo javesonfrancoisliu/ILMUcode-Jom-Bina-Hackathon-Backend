@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import math
 from datetime import date
+from typing import Any
 
 from app.services.matching.schemas import (
     Band,
@@ -177,9 +178,7 @@ def unit_passes_filters(profile: StudentProfileView, unit: UnitCandidate) -> boo
     if (unit.available_from - profile.move_in_date).days > 30:
         return False
     wanted_gender = _norm(profile.prefs.gender)
-    if wanted_gender and _norm(unit.gender_policy) not in ("any", wanted_gender):
-        return False
-    return True
+    return not (wanted_gender and _norm(unit.gender_policy) not in ("any", wanted_gender))
 
 
 def roommate_passes_filters(
@@ -193,9 +192,7 @@ def roommate_passes_filters(
         return False
     if abs((roommate.move_in_date - profile.move_in_date).days) > 60:
         return False
-    if abs(roommate.lease_months - profile.lease_months) > 6:
-        return False
-    return True
+    return abs(roommate.lease_months - profile.lease_months) <= 6
 
 
 # ---------------------------------------------------------------------------
@@ -403,9 +400,9 @@ def fallback_bundles(
     units: list[UnitCandidate],
     roommates: list[RoommateCandidate],
     max_bundles: int = 3,
-) -> list[dict]:
+) -> list[dict[str, Any]]:
     """Rules-only bundles, used as the kill-switch path and LLM fallback."""
-    bundles: list[dict] = []
+    bundles: list[dict[str, Any]] = []
     for unit in units[:max_bundles]:
         fit, breakdown = unit_fit(profile, unit)
         picked = _pick_roommates(profile, unit, roommates)

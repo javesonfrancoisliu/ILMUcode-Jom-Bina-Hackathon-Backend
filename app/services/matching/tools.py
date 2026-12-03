@@ -8,15 +8,15 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.services.matching.scoring import (
-    normalize_amenity,
-    rank_roommates,
-    rank_units,
-)
 from app.services.matching.schemas import (
     RoommateCandidate,
     StudentProfileView,
     UnitCandidate,
+)
+from app.services.matching.scoring import (
+    normalize_amenity,
+    rank_roommates,
+    rank_units,
 )
 
 TOOL_SPECS: list[dict[str, Any]] = [
@@ -31,7 +31,10 @@ TOOL_SPECS: list[dict[str, Any]] = [
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "max_rent_sen": {"type": "integer", "description": "Maximum monthly rent in sen"},
+                    "max_rent_sen": {
+                        "type": "integer",
+                        "description": "Maximum monthly rent in sen",
+                    },
                     "area": {"type": "string", "description": "Area name, case-insensitive"},
                     "amenities": {
                         "type": "array",
@@ -58,7 +61,10 @@ TOOL_SPECS: list[dict[str, Any]] = [
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "budget_max_sen": {"type": "integer", "description": "Maximum room budget in sen"},
+                    "budget_max_sen": {
+                        "type": "integer",
+                        "description": "Maximum room budget in sen",
+                    },
                     "sleep": {"type": "string", "description": "e.g. early, late, flexible"},
                     "smoking": {"type": "boolean"},
                     "limit": {"type": "integer", "minimum": 1, "maximum": 10, "default": 5},

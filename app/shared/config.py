@@ -26,11 +26,30 @@ class Settings(BaseSettings):
 
     app_env: str = "local"
     database_url: str = "postgresql+psycopg://rentaja:rentaja@localhost:5432/rentaja"
+
     clerk_jwks_url: str = ""
     clerk_issuer: str = ""
     clerk_audience: str = ""
+
     cors_origins: Annotated[list[str], NoDecode] = ["http://localhost:3000"]
+
     free_listing_limit: int = Field(default=5, ge=1)
+
+    deepseek_api_key: str = ""
+    deepseek_base_url: str = "https://api.deepseek.com"
+    deepseek_model: str = "deepseek-chat"
+
+    match_agent_enabled: bool = True
+    match_timeout_seconds: int = 45
+    match_max_tool_calls: int = 6
+    match_top_units: int = 8
+    match_top_roommates: int = 12
+    match_max_bundles: int = 3
+
+    contact_requests_enabled: bool = True
+
+    resend_api_key: str = ""
+    notification_from_email: str = "RentAja <notifications@rentaja.app>"
 
     @field_validator("cors_origins", mode="before")
     @classmethod
@@ -48,6 +67,10 @@ class Settings(BaseSettings):
                 return _normalize_origin_items(parsed)
             return _normalize_origin_items([part for part in raw.split(",")])
         raise ValueError("Invalid cors_origins value")
+
+    @property
+    def llm_enabled(self) -> bool:
+        return self.match_agent_enabled and bool(self.deepseek_api_key.strip())
 
 
 @lru_cache

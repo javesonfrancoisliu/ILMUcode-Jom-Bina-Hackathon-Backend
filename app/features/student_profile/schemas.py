@@ -1,0 +1,55 @@
+from datetime import date, datetime
+from typing import Any, Self
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+
+class StudentProfileOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    user_id: str
+    university: str | None = None
+    budget_min: int | None = None
+    budget_max: int | None = None
+    move_in_date: date | None = None
+    lease_months: int | None = None
+    matchable: bool
+    phone: str | None = None
+    bio: str | None = None
+    prefs: dict[str, Any]
+    updated_at: datetime
+
+
+class StudentProfileUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    university: str | None = Field(default=None, max_length=120)
+    budget_min: int | None = Field(default=None, ge=0, le=2_147_483_647)
+    budget_max: int | None = Field(default=None, ge=0, le=2_147_483_647)
+    move_in_date: date | None = None
+    lease_months: int | None = Field(default=None, ge=1, le=120)
+    matchable: bool | None = None
+    phone: str | None = Field(default=None, max_length=32)
+    bio: str | None = Field(default=None, max_length=2000)
+    prefs: dict[str, Any] | None = None
+
+    @model_validator(mode="after")
+    def check_budget_range(self) -> Self:
+        if (
+            self.budget_min is not None
+            and self.budget_max is not None
+            and self.budget_min > self.budget_max
+        ):
+            raise ValueError("budget_min must be less than or equal to budget_max")
+        return self
+
+
+class StudentVisibilityUpdate(BaseModel):
+    matchable: bool
+
+
+__all__ = [
+    "StudentProfileOut",
+    "StudentProfileUpdate",
+    "StudentVisibilityUpdate",
+]

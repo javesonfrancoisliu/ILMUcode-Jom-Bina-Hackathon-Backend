@@ -9,6 +9,7 @@ fi
 TARGETS=(
   app/shared
   app/features
+  app/services/matching
   app/main.py
   tests/test_p1_health.py
   tests/test_p1_auth.py

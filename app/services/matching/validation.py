@@ -8,7 +8,14 @@ claims an amenity the unit does not have.
 from __future__ import annotations
 
 import re
+from typing import Any
 
+from app.services.matching.schemas import (
+    LLMBundle,
+    RoommateCandidate,
+    StudentProfileView,
+    UnitCandidate,
+)
 from app.services.matching.scoring import (
     _deterministic_tradeoffs,
     _deterministic_verify,
@@ -16,12 +23,6 @@ from app.services.matching.scoring import (
     band_for,
     roommate_fit,
     unit_fit,
-)
-from app.services.matching.schemas import (
-    LLMBundle,
-    RoommateCandidate,
-    StudentProfileView,
-    UnitCandidate,
 )
 
 CONTACT_PATTERNS = [
@@ -80,13 +81,13 @@ def validate_bundles(
     profile: StudentProfileView,
     units: list[UnitCandidate],
     roommates: list[RoommateCandidate],
-    raw_bundles: list[dict],
+    raw_bundles: list[dict[str, Any]],
     max_bundles: int = 3,
-) -> tuple[list[dict], list[str]]:
+) -> tuple[list[dict[str, Any]], list[str]]:
     """Return (validated bundles, warnings). Unknown ids are dropped, not trusted."""
     unit_map = {u.unit_id: u for u in units}
     roommate_map = {r.student_id: r for r in roommates}
-    validated: list[dict] = []
+    validated: list[dict[str, Any]] = []
     warnings: list[str] = []
     seen_units: set[str] = set()
 

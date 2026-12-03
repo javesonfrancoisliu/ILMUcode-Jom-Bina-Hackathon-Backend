@@ -9,15 +9,18 @@ from typing import Any
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.config import Settings, get_settings
-from app.models import AgentProfile, MatchBundle, MatchRun, Property, StudentProfile, Unit, UnitPhoto, User
+from app.models import (
+    AgentProfile,
+    MatchBundle,
+    MatchRun,
+    Property,
+    StudentProfile,
+    Unit,
+    UnitPhoto,
+    User,
+)
 from app.models.base import utcnow
 from app.services.matching.agent import rank_with_llm
-from app.services.matching.scoring import (
-    fallback_bundles,
-    rank_roommates,
-    rank_units,
-)
 from app.services.matching.schemas import (
     AgentSummary,
     BundleResult,
@@ -27,7 +30,13 @@ from app.services.matching.schemas import (
     StudentProfileView,
     UnitCandidate,
 )
+from app.services.matching.scoring import (
+    fallback_bundles,
+    rank_roommates,
+    rank_units,
+)
 from app.services.matching.validation import validate_bundles
+from app.shared.config import Settings, get_settings
 
 logger = logging.getLogger(__name__)
 
@@ -89,6 +98,17 @@ def _to_unit(unit: Unit, prop: Property, agent: AgentProfile, photo_count: int) 
     )
 
 
+def _roommate_ready(profile: StudentProfile) -> bool:
+    """A matchable profile still needs enough fields to be a candidate."""
+    return bool(
+        (profile.university or "").strip()
+        and profile.budget_max
+        and profile.budget_max > 0
+        and profile.move_in_date is not None
+        and (profile.lease_months or 0) > 0
+    )
+
+
 def _to_roommate(profile: StudentProfile, user: User) -> RoommateCandidate:
     return RoommateCandidate(
         student_id=user.id,
@@ -113,6 +133,16 @@ def _missing_fields(profile: StudentProfile) -> list[str]:
     if not profile.lease_months or profile.lease_months <= 0:
         missing.append("lease_months")
     return missing
+
+
+def missing_questions(profile: StudentProfile) -> list[str]:
+    """Human-readable questions for a ``needs_input`` run."""
+    return [REQUIRED_FIELDS[key] for key in _missing_fields(profile)]
+
+
+def relaxation_suggestions() -> list[str]:
+    """Concrete ways to widen the search after a ``no_match`` run."""
+    return list(RELAXATIONS.values())
 
 
 def _agent_summary(unit: UnitCandidate) -> AgentSummary:
@@ -159,7 +189,14 @@ async def run_match(
     email: str | None = None,
     force_refresh: bool = False,
     settings: Settings | None = None,
+    run_id: str | None = None,
 ) -> MatchResult:
+    """Run one matching pass.
+
+    ``run_id`` lets the HTTP layer create a queued run, return ``202`` and then
+    hand the same row to a background task. Without it (CLI use), a new run is
+    created here.
+    """
     settings = settings or get_settings()
     started = time.perf_counter()
 
@@ -168,8 +205,21 @@ async def run_match(
         raise ValueError("student not found")
     user, profile = resolved
 
-    run = MatchRun(student_id=user.id, status="running", steps=[])
-    session.add(run)
+    run: MatchRun
+    if run_id is None:
+        run = MatchRun(student_id=user.id, status="running", steps=[])
+        session.add(run)
+    else:
+        existing_run = await session.scalar(
+            select(MatchRun).where(MatchRun.id == run_id, MatchRun.student_id == user.id)
+        )
+        if existing_run is None:
+            raise ValueError("match run not found")
+        run = existing_run
+        run.status = "running"
+        run.steps = []
+        run.error = None
+        run.finished_at = None
     await session.flush()
 
     steps: list[dict[str, str]] = []
@@ -230,7 +280,9 @@ async def run_match(
             )
         )
         roommate_rows = (await session.execute(roommate_stmt)).all()
-        roommates = [_to_roommate(sp, u) for sp, u in roommate_rows]
+        roommates = [
+            _to_roommate(sp, u) for sp, u in roommate_rows if _roommate_ready(sp)
+        ]
 
         add_step(f"Searched {len(units)} units")
         add_step(f"Scored {len(roommates)} roommates")
@@ -258,7 +310,7 @@ async def run_match(
         used_llm = False
         fallback_reason: str | None = None
         usage: dict[str, int] | None = None
-        raw_bundles: list[dict] = []
+        raw_bundles: list[dict[str, Any]] = []
 
         if settings.llm_enabled:
             output, usage, failure = await rank_with_llm(

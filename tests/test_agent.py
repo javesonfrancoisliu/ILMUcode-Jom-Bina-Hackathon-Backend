@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import pytest
 
-from app.config import Settings
 from app.services.matching.agent import build_messages, extract_json, rank_with_llm
 from app.services.matching.scoring import rank_roommates, rank_units
 from app.services.matching.tools import MatchTools
+from app.shared.config import Settings
 from tests.helpers import make_profile, roommate_set, unit_set
 
 

@@ -1,0 +1,69 @@
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, Query
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.features.auth import require_role
+from app.features.inquiries.schemas import (
+    AgentInquiryOut,
+    AgentQuotaOut,
+    InquiryCreate,
+    InquiryOut,
+    QuoteCreate,
+    QuoteOut,
+)
+from app.features.inquiries.service import (
+    create_inquiry,
+    create_quote,
+    get_agent_quota,
+    list_agent_inquiries,
+)
+from app.shared import CursorPage, User, get_db
+
+inquiry_router = APIRouter(tags=["inquiries"])
+
+
+@inquiry_router.post("/inquiries", response_model=InquiryOut, status_code=201)
+async def create_inquiry_route(
+    payload: InquiryCreate,
+    student: Annotated[User, Depends(require_role("student"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> InquiryOut:
+    return await create_inquiry(db, student, payload)
+
+
+@inquiry_router.get("/agent/inquiries", response_model=CursorPage[AgentInquiryOut])
+async def list_agent_inquiries_route(
+    agent: Annotated[User, Depends(require_role("agent"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
+    cursor: str | None = None,
+) -> CursorPage[AgentInquiryOut]:
+    return await list_agent_inquiries(
+        db,
+        agent_id=agent.id,
+        limit=limit,
+        cursor=cursor,
+    )
+
+
+@inquiry_router.get("/agent/quota", response_model=AgentQuotaOut)
+async def get_agent_quota_route(
+    agent: Annotated[User, Depends(require_role("agent"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> AgentQuotaOut:
+    return await get_agent_quota(db, agent.id)
+
+
+@inquiry_router.post(
+    "/inquiries/{inquiry_id}/quotes",
+    response_model=QuoteOut,
+    status_code=201,
+)
+async def create_quote_route(
+    inquiry_id: str,
+    payload: QuoteCreate,
+    agent: Annotated[User, Depends(require_role("agent"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> QuoteOut:
+    return await create_quote(db, agent, inquiry_id, payload)
