@@ -1,3 +1,5 @@
+import asyncio
+import base64
 import json
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
@@ -343,6 +345,26 @@ async def test_public_units_list_filters_cursor_pagination_and_privacy(
             bad_cursor_res.headers.get("x-trace-id"),
         )
 
+        nul_cursor = base64.urlsafe_b64encode(
+            json.dumps({"created_at": "2026-06-01T10:00:00+00:00", "id": "un_\x00bad"}).encode()
+        ).decode("ascii")
+        nul_cursor_res = await client.get("/api/v1/units", params={"cursor": nul_cursor})
+        assert nul_cursor_res.status_code == 422
+        _assert_error_envelope(
+            nul_cursor_res.json(),
+            "VALIDATION_ERROR",
+            nul_cursor_res.headers.get("x-trace-id"),
+        )
+
+        for bad_rent in (0, 2_147_483_648):
+            bad_rent_res = await client.get("/api/v1/units", params={"max_rent_sen": bad_rent})
+            assert bad_rent_res.status_code == 422
+            _assert_error_envelope(
+                bad_rent_res.json(),
+                "VALIDATION_ERROR",
+                bad_rent_res.headers.get("x-trace-id"),
+            )
+
 
 async def test_public_unit_detail_privacy_and_status_gating() -> None:
     clear_jwks_cache()
@@ -537,6 +559,20 @@ async def test_agent_crud_photos_dashboard_ownership_and_guards(
             json={"url": "https://cdn.example.com/room-dup.jpg", "position": 0},
         )
         assert dup_photo_res.status_code == 409
+
+        race_a, race_b = await asyncio.gather(
+            client.post(
+                f"/api/v1/units/{unit_body['id']}/photos",
+                headers={"Authorization": f"Bearer {agent1_token}"},
+                json={"url": "https://cdn.example.com/race-a.jpg", "position": 5},
+            ),
+            client.post(
+                f"/api/v1/units/{unit_body['id']}/photos",
+                headers={"Authorization": f"Bearer {agent1_token}"},
+                json={"url": "https://cdn.example.com/race-b.jpg", "position": 5},
+            ),
+        )
+        assert sorted([race_a.status_code, race_b.status_code]) == [201, 409]
 
         bad_url_res = await client.post(
             f"/api/v1/units/{unit_body['id']}/photos",

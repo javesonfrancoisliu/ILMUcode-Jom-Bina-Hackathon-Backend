@@ -45,7 +45,12 @@ def _decode_cursor(cursor: str) -> tuple[datetime, str]:
             raise ValueError("Invalid cursor shape")
         created_raw = data.get("created_at")
         id_raw = data.get("id")
-        if not isinstance(created_raw, str) or not isinstance(id_raw, str) or not id_raw:
+        if (
+            not isinstance(created_raw, str)
+            or not isinstance(id_raw, str)
+            or not id_raw
+            or "\x00" in id_raw
+        ):
             raise ValueError("Invalid cursor fields")
         parsed_dt = datetime.fromisoformat(created_raw)
         if parsed_dt.tzinfo is None:
@@ -199,6 +204,7 @@ async def get_owned_unit(
         select(Unit)
         .join(Property, Property.id == Unit.property_id)
         .where(Unit.id == unit_id, Property.agent_id == agent_user_id)
+        .execution_options(populate_existing=True)
     )
     unit = await db.scalar(stmt)
     if unit is None:

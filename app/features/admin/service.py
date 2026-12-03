@@ -80,7 +80,7 @@ def decode_cursor(cursor: str) -> str:
             validate=True,
         )
         decoded = raw.decode("utf-8")
-        if not decoded or len(decoded) > 48:
+        if not decoded or len(decoded) > 48 or "\x00" in decoded:
             raise ValueError("Invalid cursor value")
         return decoded
     except (ValueError, UnicodeDecodeError, UnicodeEncodeError) as exc:
@@ -139,6 +139,7 @@ async def decide_verification(
                 select(AgentProfile, User.email)
                 .join(User, AgentProfile.user_id == User.id)
                 .where(AgentProfile.user_id == agent_user_id)
+                .with_for_update()
             )
         ).first()
         if row is None:
@@ -228,23 +229,21 @@ async def moderate_listing(
     listing_limit: int = 5,
 ) -> AdminListingOut:
     async with db.begin():
-        row = (
-            await db.execute(
-                select(Unit, Property.area, Property.agent_id)
-                .join(Property, Unit.property_id == Property.id)
-                .where(Unit.id == unit_id)
-            )
-        ).first()
-        if row is None:
-            raise AppError(
-                status_code=404,
-                code="NOT_FOUND",
-                message="Unit not found.",
-            )
-        unit, area, agent_id = row
-        unit_title = unit.title
-        unit_rent_sen = unit.rent_sen
         if status == "published":
+            meta = (
+                await db.execute(
+                    select(Property.area, Property.agent_id, Unit.title, Unit.rent_sen)
+                    .join(Property, Unit.property_id == Property.id)
+                    .where(Unit.id == unit_id)
+                )
+            ).first()
+            if meta is None:
+                raise AppError(
+                    status_code=404,
+                    code="NOT_FOUND",
+                    message="Unit not found.",
+                )
+            area, agent_id, unit_title, unit_rent_sen = meta
             _, previous_status = await publish_unit_in_tx(
                 db=db,
                 unit_id=unit_id,
@@ -253,7 +252,33 @@ async def moderate_listing(
                 allow_paused=True,
             )
         else:
+            row = (
+                await db.execute(
+                    select(Unit, Property.area, Property.agent_id)
+                    .join(Property, Unit.property_id == Property.id)
+                    .where(Unit.id == unit_id)
+                    .with_for_update()
+                )
+            ).first()
+            if row is None:
+                raise AppError(
+                    status_code=404,
+                    code="NOT_FOUND",
+                    message="Unit not found.",
+                )
+            unit, area, agent_id = row
             previous_status = unit.status
+            if previous_status == "rented" or (
+                previous_status == "archived" and status == "paused"
+            ):
+                raise AppError(
+                    status_code=409,
+                    code="CONFLICT",
+                    message=f"Cannot moderate unit from '{previous_status}' to '{status}'.",
+                    details={"status": previous_status, "target_status": status},
+                )
+            unit_title = unit.title
+            unit_rent_sen = unit.rent_sen
             unit.status = status
 
     result = AdminListingOut(

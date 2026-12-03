@@ -531,6 +531,11 @@ async def test_active_email_collision_returns_409_and_oversized_sub_returns_401(
         email="student01@student.demo",
     )
     oversized_sub_token = _sign_token(private_key, sub="x" * 129)
+    oversized_email_token = _sign_token(
+        private_key,
+        sub="clerk_long_email_01",
+        email=f"{'a' * 250}@example.com",
+    )
 
     async with (
         app.router.lifespan_context(app),
@@ -570,4 +575,15 @@ async def test_active_email_collision_returns_409_and_oversized_sub_returns_401(
             oversized_res.json(),
             "UNAUTHORIZED",
             oversized_res.headers.get("x-trace-id"),
+        )
+
+        oversized_email_res = await client.get(
+            "/api/v1/me",
+            headers={"Authorization": f"Bearer {oversized_email_token}"},
+        )
+        assert oversized_email_res.status_code == 401
+        _assert_error_envelope(
+            oversized_email_res.json(),
+            "UNAUTHORIZED",
+            oversized_email_res.headers.get("x-trace-id"),
         )

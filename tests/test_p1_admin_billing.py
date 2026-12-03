@@ -299,6 +299,7 @@ async def test_admin_verifications_list_approve_reject_and_audit_log(
         assert reject_res.status_code == 200
         assert reject_res.json()["verified_at"] is None
         reject_audit = [entry for entry in reject_logs if entry.get("event") == "admin_audit"]
+        assert len(reject_audit) == 1
         assert reject_audit[0]["action"] == "reject"
 
         engine, session_maker = create_engine_and_sessionmaker(base_settings.database_url)
@@ -359,7 +360,27 @@ async def test_admin_listings_filter_moderate_and_404(
         )
         assert list_res.status_code == 200
         assert len(list_res.json()["data"]) == 2
-        assert list_res.json()["next_cursor"] is not None
+        listings_cursor = list_res.json()["next_cursor"]
+        assert listings_cursor is not None
+        page2_res = await client.get(
+            "/api/v1/admin/listings",
+            params={"status": "published", "limit": 2, "cursor": listings_cursor},
+            headers={"Authorization": f"Bearer {admin_token}"},
+        )
+        assert page2_res.status_code == 200
+        assert len(page2_res.json()["data"]) == 1
+        assert page2_res.json()["next_cursor"] is None
+
+        nul_cursor_res = await client.get(
+            "/api/v1/admin/listings?cursor=AAAA",
+            headers={"Authorization": f"Bearer {admin_token}"},
+        )
+        assert nul_cursor_res.status_code == 422
+        _assert_error_envelope(
+            nul_cursor_res.json(),
+            "VALIDATION_ERROR",
+            nul_cursor_res.headers.get("x-trace-id"),
+        )
 
         pause_res = await client.patch(
             f"/api/v1/admin/listings/{fixture['published_unit_id']}",
@@ -426,12 +447,58 @@ async def test_admin_listings_filter_moderate_and_404(
         assert archive_res.status_code == 200
         assert archive_res.json()["status"] == "archived"
 
+        archived_to_paused_res = await client.patch(
+            f"/api/v1/admin/listings/{fixture['published_unit_id']}",
+            headers={"Authorization": f"Bearer {admin_token}"},
+            json={"status": "paused"},
+        )
+        assert archived_to_paused_res.status_code == 409
+        _assert_error_envelope(
+            archived_to_paused_res.json(),
+            "CONFLICT",
+            archived_to_paused_res.headers.get("x-trace-id"),
+        )
+
+        engine, session_maker = create_engine_and_sessionmaker(base_settings.database_url)
+        try:
+            async with session_maker() as session, session.begin():
+                rented_unit_id = new_id("un")
+                session.add(
+                    Unit(
+                        id=rented_unit_id,
+                        property_id=fixture["prop1_id"],
+                        title="Rented Unit",
+                        rent_sen=70000,
+                        available_from=date(2026, 7, 1),
+                        status="rented",
+                    )
+                )
+        finally:
+            await engine.dispose()
+
+        rented_mod_res = await client.patch(
+            f"/api/v1/admin/listings/{rented_unit_id}",
+            headers={"Authorization": f"Bearer {admin_token}"},
+            json={"status": "paused"},
+        )
+        assert rented_mod_res.status_code == 409
+        _assert_error_envelope(
+            rented_mod_res.json(),
+            "CONFLICT",
+            rented_mod_res.headers.get("x-trace-id"),
+        )
+
         invalid_pub_res = await client.patch(
             f"/api/v1/admin/listings/{fixture['no_photo_unit_id']}",
             headers={"Authorization": f"Bearer {admin_token}"},
             json={"status": "published"},
         )
         assert invalid_pub_res.status_code == 422
+        _assert_error_envelope(
+            invalid_pub_res.json(),
+            "VALIDATION_ERROR",
+            invalid_pub_res.headers.get("x-trace-id"),
+        )
 
         missing_res = await client.patch(
             f"/api/v1/admin/listings/{new_id('un')}",
