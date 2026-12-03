@@ -77,7 +77,5 @@ Implemented via `app/main.py`, `app/shared/`, and `app/features/{health,auth,uni
 - `GET/PATCH /api/v1/admin/verifications`, `GET/PATCH /api/v1/admin/listings`
 
 ```bash
-ruff check app/shared app/features app/main.py tests/test_p1_*.py
-mypy --follow-imports=silent app/shared app/features app/main.py tests/test_p1_*.py
-pytest -q
+./scripts/check.sh
 ```
