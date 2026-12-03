@@ -21,6 +21,7 @@ from app.services.matching.scoring import (
     _deterministic_verify,
     _deterministic_why,
     band_for,
+    commute_km,
     roommate_fit,
     unit_fit,
 )
@@ -52,8 +53,73 @@ AMENITY_WORDS: dict[str, str] = {
 }
 
 
+PRICE_SUPERLATIVES: dict[str, str] = {
+    "cheapest": "min",
+    "least expensive": "min",
+    "lowest rent": "min",
+    "most affordable": "min",
+    "priciest": "max",
+    "most expensive": "max",
+    "highest rent": "max",
+}
+
+DISTANCE_SUPERLATIVES: dict[str, str] = {
+    "closest": "min",
+    "nearest": "min",
+    "shortest commute": "min",
+}
+
+
 def contains_contact(text: str) -> bool:
     return any(pattern.search(text) for pattern in CONTACT_PATTERNS)
+
+
+def _is_negated(text: str, phrase: str) -> bool:
+    index = text.find(phrase)
+    if index == -1:
+        return False
+    window = text[max(0, index - 18) : index]
+    return any(marker in window for marker in ("not ", "n't ", "never ", "hardly "))
+
+
+def claims_false_comparison(
+    text: str,
+    unit: UnitCandidate,
+    units: list[UnitCandidate],
+    profile: StudentProfileView,
+) -> bool:
+    """Reject a superlative that the candidate facts do not support."""
+    lowered = " ".join(text.lower().split())
+
+    for phrase, direction in PRICE_SUPERLATIVES.items():
+        if phrase not in lowered or _is_negated(lowered, phrase):
+            continue
+        rents = [candidate.rent_sen for candidate in units]
+        if not rents:
+            continue
+        target = min(rents) if direction == "min" else max(rents)
+        if unit.rent_sen != target:
+            return True
+
+    for phrase in DISTANCE_SUPERLATIVES:
+        if phrase not in lowered or _is_negated(lowered, phrase):
+            continue
+        known: dict[str, float] = {}
+        for candidate in units:
+            distance = (
+                candidate.commute_km
+                if candidate.commute_km is not None
+                else commute_km(profile, candidate)
+            )
+            if distance is not None:
+                known[candidate.unit_id] = distance
+        if not known:
+            continue
+        nearest_id = min(known, key=lambda unit_id: known[unit_id])
+        if unit.unit_id != nearest_id:
+            return True
+
+    return False
 
 
 def claims_missing_amenity(text: str, unit: UnitCandidate) -> bool:
@@ -122,13 +188,21 @@ def validate_bundles(
             score = fit
 
         why = " ".join(bundle.why.split())
-        if contains_contact(why) or claims_missing_amenity(why, unit):
+        if (
+            contains_contact(why)
+            or claims_missing_amenity(why, unit)
+            or claims_false_comparison(why, unit, units, profile)
+        ):
             warnings.append("Replaced an unverified explanation with deterministic copy.")
             why = _deterministic_why(
                 profile, unit, [(r, roommate_fit(profile, r)[0]) for r in selected]
             )
 
-        tradeoffs = _clean_list(bundle.tradeoffs, 4) or _deterministic_tradeoffs(profile, unit)
+        tradeoffs = [
+            item
+            for item in _clean_list(bundle.tradeoffs, 4)
+            if not claims_false_comparison(item, unit, units, profile)
+        ] or _deterministic_tradeoffs(profile, unit)
         verify_next = _clean_list(bundle.verify_next, 4) or _deterministic_verify(unit)
 
         validated.append(

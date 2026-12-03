@@ -31,6 +31,8 @@ from app.services.matching.schemas import (
     UnitCandidate,
 )
 from app.services.matching.scoring import (
+    commute_km,
+    commute_minutes,
     fallback_bundles,
     rank_roommates,
     rank_units,
@@ -269,6 +271,9 @@ async def run_match(
         )
         unit_rows = (await session.execute(unit_stmt)).all()
         units = [_to_unit(u, p, a, count) for u, p, a, count in unit_rows]
+        for unit in units:
+            unit.commute_km = commute_km(student, unit)
+            unit.commute_minutes = commute_minutes(student, unit)
 
         roommate_stmt = (
             select(StudentProfile, User)

@@ -37,7 +37,13 @@ HARD RULES
 4. Every unit in a bundle must satisfy the student's budget, move-in date and
    lease length. Prefer same-university roommates.
 5. Prices are integer sen; 68000 sen = RM680. Mention rent as RM.
-6. Output ONLY a JSON object matching this schema, with no prose or fences:
+6. Use `commute_minutes` (a server estimate) when it is present; never guess
+   distance or commute from an area name. If it is null, do not claim proximity.
+7. Comparisons and superlatives (cheapest, priciest, closest, best) must be
+   true across the candidates provided in this run. If unsure, use neutral
+   wording or omit the comparison. Never compare against listings that are not
+   in the candidate list.
+8. Output ONLY a JSON object matching this schema, with no prose or fences:
 {
   "bundles": [
     {
@@ -59,7 +65,8 @@ HARD RULES
 }
 
 Write explanations the way a helpful senior student would: concrete, honest
-about trade-offs, and grounded only in the candidate facts."""
+about trade-offs, and grounded only in the candidate facts. When comparing,
+name the alternative and the number that justifies it."""
 
 
 def _dumps(value: Any) -> str:
@@ -115,14 +122,93 @@ def extract_json(text: str) -> dict[str, Any] | None:
     return parsed if isinstance(parsed, dict) else None
 
 
+def _clip_text(text: str, limit: int) -> str:
+    cleaned = " ".join(text.split())
+    if len(cleaned) <= limit:
+        return cleaned
+    clipped = cleaned[:limit]
+    for marker in (". ", "! ", "? "):
+        cut = clipped.rfind(marker)
+        if cut >= limit // 2:
+            return clipped[: cut + 1]
+    return clipped.rsplit(" ", 1)[0]
+
+
+def _as_score(value: object) -> int | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return max(0, min(100, round(value)))
+    if isinstance(value, str):
+        try:
+            return max(0, min(100, round(float(value))))
+        except ValueError:
+            return None
+    return None
+
+
+def _normalize_payload(payload: dict[str, Any]) -> dict[str, Any]:
+    raw_bundles = payload.get("bundles")
+    bundles: list[dict[str, Any]] = []
+    if isinstance(raw_bundles, list):
+        for raw in raw_bundles[:3]:
+            if not isinstance(raw, dict):
+                continue
+            item = dict(raw)
+            why = item.get("why")
+            if isinstance(why, str):
+                item["why"] = _clip_text(why, 320)
+            roommate_ids = item.get("roommate_ids")
+            if isinstance(roommate_ids, list):
+                item["roommate_ids"] = [str(value) for value in roommate_ids[:2]]
+            for key in ("tradeoffs", "verify_next"):
+                values = item.get(key)
+                if isinstance(values, list):
+                    item[key] = [str(value) for value in values[:4]]
+            for key in ("unit_fit", "roommate_fit", "score"):
+                score = _as_score(item.get(key))
+                if score is not None:
+                    item[key] = score
+            breakdown = item.get("score_breakdown")
+            if isinstance(breakdown, dict):
+                cleaned: dict[str, int] = {}
+                for key, value in breakdown.items():
+                    score = _as_score(value)
+                    if score is not None:
+                        cleaned[str(key)] = score
+                item["score_breakdown"] = cleaned
+            bundles.append(item)
+
+    missing = payload.get("missing_info")
+    missing_info = (
+        [str(value)[:200] for value in missing[:5]] if isinstance(missing, list) else []
+    )
+    return {"bundles": bundles, "missing_info": missing_info}
+
+
+def _validation_reason(exc: Exception) -> str:
+    errors = getattr(exc, "errors", None)
+    if callable(errors):
+        try:
+            details = errors()
+        except Exception:
+            details = []
+        if details:
+            first = details[0]
+            location = ".".join(str(part) for part in first.get("loc", ()))
+            message = str(first.get("msg", "invalid value"))
+            return f"{location}: {message}"[:400]
+    return str(exc).splitlines()[0][:400]
+
+
 def _parse_output(text: str) -> tuple[LLMOutput | None, str | None]:
     payload = extract_json(text)
     if payload is None:
         return None, "response was not valid JSON"
     try:
-        return LLMOutput.model_validate(payload), None
+        return LLMOutput.model_validate(_normalize_payload(payload)), None
     except Exception as exc:  # pydantic ValidationError
-        return None, str(exc).splitlines()[0][:400]
+        return None, _validation_reason(exc)
 
 
 async def _repair(

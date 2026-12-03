@@ -55,6 +55,8 @@ class UnitCandidate(BaseModel):
     amenities: list[str] = Field(default_factory=list)
     lat: float | None = None
     lng: float | None = None
+    commute_km: float | None = None
+    commute_minutes: int | None = None
     property_verified: bool = False
     agent_id: str
     agent_name: str | None = None

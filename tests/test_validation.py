@@ -8,7 +8,7 @@ from app.services.matching.validation import (
     contains_contact,
     validate_bundles,
 )
-from tests.helpers import make_profile, unit_set, roommate_set
+from tests.helpers import make_profile, roommate_set, unit_set
 
 
 def _raw(unit_id: str = "un_close", **overrides) -> dict:
@@ -90,6 +90,54 @@ def test_claimed_missing_amenity_replaces_copy() -> None:
     )
     assert "parking" not in bundles[0]["why"].lower()
     assert any("unverified explanation" in w for w in warnings)
+
+
+def test_false_price_superlative_replaces_copy() -> None:
+    profile, units, roommates = _context()
+    bundles, warnings = validate_bundles(
+        profile,
+        units,
+        roommates,
+        [_raw(unit_id="un_close", why="This is the priciest option at RM680.")],
+    )
+    assert "priciest" not in bundles[0]["why"].lower()
+    assert any("unverified explanation" in warning for warning in warnings)
+
+
+def test_true_price_superlative_is_kept() -> None:
+    profile, units, roommates = _context()
+    bundles, warnings = validate_bundles(
+        profile,
+        units,
+        roommates,
+        [_raw(unit_id="un_far", why="This is the priciest option.")],
+    )
+    assert bundles[0]["why"] == "This is the priciest option."
+    assert warnings == []
+
+
+def test_negated_superlative_is_not_treated_as_a_claim() -> None:
+    profile, units, roommates = _context()
+    bundles, warnings = validate_bundles(
+        profile,
+        units,
+        roommates,
+        [_raw(unit_id="un_close", why="This is not the cheapest option.")],
+    )
+    assert bundles[0]["why"] == "This is not the cheapest option."
+    assert warnings == []
+
+
+def test_false_closest_claim_replaces_copy() -> None:
+    profile, units, roommates = _context()
+    bundles, warnings = validate_bundles(
+        profile,
+        units,
+        roommates,
+        [_raw(unit_id="un_far", why="The closest unit to campus.")],
+    )
+    assert "closest" not in bundles[0]["why"].lower()
+    assert any("unverified explanation" in warning for warning in warnings)
 
 
 def test_unknown_roommates_are_dropped() -> None:

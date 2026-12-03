@@ -2,9 +2,16 @@
 
 from __future__ import annotations
 
+import json
+
 import pytest
 
-from app.services.matching.agent import build_messages, extract_json, rank_with_llm
+from app.services.matching.agent import (
+    _parse_output,
+    build_messages,
+    extract_json,
+    rank_with_llm,
+)
 from app.services.matching.scoring import rank_roommates, rank_units
 from app.services.matching.tools import MatchTools
 from app.shared.config import Settings
@@ -67,3 +74,52 @@ def test_tools_only_see_the_filtered_pool_and_stay_safe() -> None:
 
     assert tools.get_unit("un_missing") == {"error": "unknown unit_id"}
     assert "unit" in tools.get_unit("un_close")
+
+
+def test_prompt_requires_grounded_comparisons() -> None:
+    profile = make_profile()
+    units = rank_units(profile, unit_set(), 8)
+    roommates = rank_roommates(profile, roommate_set(), 12)
+
+    blob = "\n".join(
+        message["content"] for message in build_messages(profile, units, roommates)
+    )
+
+    assert "Comparisons and superlatives" in blob
+    assert "commute_minutes" in blob
+    assert "Never compare against listings" in blob
+
+
+def test_parse_output_normalizes_minor_schema_overages() -> None:
+    raw = {
+        "bundles": [
+            {
+                "unit_id": "un_close",
+                "roommate_ids": ["stu_nurul", "stu_priya", "stu_extra"],
+                "unit_fit": 120,
+                "roommate_fit": -5,
+                "score": 150,
+                "why": "A" * 400,
+                "tradeoffs": ["a", "b", "c", "d", "e"],
+                "verify_next": ["a", "b", "c", "d", "e"],
+                "score_breakdown": {"budget": 120, "commute": "90"},
+            }
+        ]
+        * 4,
+        "missing_info": ["a", "b", "c", "d", "e", "f"],
+    }
+
+    output, error = _parse_output(json.dumps(raw))
+
+    assert error is None
+    assert output is not None
+    assert len(output.bundles) == 3
+    assert output.bundles[0].score == 100
+    assert output.bundles[0].unit_fit == 100
+    assert output.bundles[0].roommate_fit == 0
+    assert len(output.bundles[0].why) <= 320
+    assert len(output.bundles[0].tradeoffs) == 4
+    assert len(output.bundles[0].verify_next) == 4
+    assert len(output.bundles[0].roommate_ids) == 2
+    assert output.bundles[0].score_breakdown == {"budget": 100, "commute": 90}
+    assert len(output.missing_info) == 5
