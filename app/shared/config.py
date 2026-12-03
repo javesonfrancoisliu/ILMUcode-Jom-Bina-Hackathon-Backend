@@ -1,0 +1,62 @@
+import json
+from functools import lru_cache
+from typing import Annotated
+
+from fastapi import Request
+from pydantic import Field, field_validator
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
+
+
+def _normalize_origin_items(items: list[object]) -> list[str]:
+    origins: list[str] = []
+    for item in items:
+        if not isinstance(item, str):
+            raise ValueError("Each CORS origin must be a string")
+        cleaned = item.strip()
+        if not cleaned:
+            continue
+        if cleaned == "*":
+            raise ValueError("Wildcard CORS origin '*' is not allowed")
+        origins.append(cleaned)
+    return origins
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore", case_sensitive=False)
+
+    app_env: str = "local"
+    database_url: str = "postgresql+psycopg://rentaja:rentaja@localhost:5432/rentaja"
+    clerk_jwks_url: str = ""
+    clerk_issuer: str = ""
+    clerk_audience: str = ""
+    cors_origins: Annotated[list[str], NoDecode] = ["http://localhost:3000"]
+    free_listing_limit: int = Field(default=5, ge=1)
+
+    @field_validator("cors_origins", mode="before")
+    @classmethod
+    def parse_cors_origins(cls, value: object) -> list[str]:
+        if isinstance(value, list):
+            return _normalize_origin_items(value)
+        if isinstance(value, str):
+            raw = value.strip()
+            if not raw:
+                return []
+            if raw.startswith(("[", "{")):
+                parsed = json.loads(raw)
+                if not isinstance(parsed, list):
+                    raise ValueError("Invalid cors_origins JSON array")
+                return _normalize_origin_items(parsed)
+            return _normalize_origin_items([part for part in raw.split(",")])
+        raise ValueError("Invalid cors_origins value")
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
+
+
+def get_app_settings(request: Request) -> Settings:
+    state_settings = getattr(request.app.state, "settings", None)
+    if isinstance(state_settings, Settings):
+        return state_settings
+    return get_settings()

@@ -1,0 +1,117 @@
+from collections.abc import Awaitable, Callable
+from typing import Annotated
+
+import structlog
+from fastapi import Depends, Header, Request
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from app.features.auth.jwks import verify_clerk_token
+from app.shared import AppError, Settings, User, UserRole, get_app_settings, new_id
+
+auth_dep_logger = structlog.get_logger("rentaja.auth")
+
+
+def _get_session_maker(request: Request) -> async_sessionmaker[AsyncSession]:
+    session_maker = getattr(request.app.state, "session_maker", None)
+    if not isinstance(session_maker, async_sessionmaker):
+        raise RuntimeError("Database session maker is not initialized")
+    return session_maker
+
+
+def get_bearer_token(
+    authorization: Annotated[str | None, Header()] = None,
+) -> str:
+    if not authorization:
+        raise AppError(
+            status_code=401,
+            code="UNAUTHORIZED",
+            message="Missing authorization header.",
+        )
+    parts = authorization.split(" ", 1)
+    if len(parts) != 2 or parts[0].lower() != "bearer" or not parts[1].strip():
+        raise AppError(
+            status_code=401,
+            code="UNAUTHORIZED",
+            message="Invalid authorization header.",
+        )
+    return parts[1].strip()
+
+
+async def get_current_user(
+    request: Request,
+    token: Annotated[str, Depends(get_bearer_token)],
+    settings: Annotated[Settings, Depends(get_app_settings)],
+) -> User:
+    claims = await verify_clerk_token(token, settings)
+    session_maker = _get_session_maker(request)
+    async with session_maker() as auth_db:
+        user = await auth_db.scalar(select(User).where(User.clerk_user_id == claims.sub))
+        if user is None:
+            resolved_email = claims.email or f"{claims.sub}@users.clerk.local"
+            user = User(
+                id=new_id("usr"),
+                clerk_user_id=claims.sub,
+                role=claims.role,
+                email=resolved_email,
+                status="active",
+            )
+            auth_db.add(user)
+            try:
+                await auth_db.commit()
+                await auth_db.refresh(user)
+            except IntegrityError as exc:
+                await auth_db.rollback()
+                auth_dep_logger.warning("user_upsert_integrity_error", clerk_sub=claims.sub)
+                existing = await auth_db.scalar(
+                    select(User).where(User.clerk_user_id == claims.sub)
+                )
+                if existing is None:
+                    raise AppError(
+                        status_code=409,
+                        code="CONFLICT",
+                        message="Email already registered to another account.",
+                    ) from exc
+                user = existing
+        if user.status != "active":
+            raise AppError(
+                status_code=403,
+                code="FORBIDDEN",
+                message="Account is suspended.",
+            )
+        if claims.email and user.email.endswith("@users.clerk.local"):
+            user.email = claims.email
+            try:
+                await auth_db.commit()
+                await auth_db.refresh(user)
+            except IntegrityError as exc:
+                await auth_db.rollback()
+                auth_dep_logger.warning("user_email_sync_conflict", clerk_sub=claims.sub)
+                raise AppError(
+                    status_code=409,
+                    code="CONFLICT",
+                    message="Email already registered to another account.",
+                ) from exc
+        auth_db.expunge(user)
+        return user
+
+
+def require_role(
+    first_role: UserRole,
+    *extra_roles: UserRole,
+) -> Callable[[User], Awaitable[User]]:
+    allowed_roles: tuple[UserRole, ...] = (first_role, *extra_roles)
+
+    async def check_role(
+        current_user: Annotated[User, Depends(get_current_user)],
+    ) -> User:
+        if current_user.role not in allowed_roles:
+            raise AppError(
+                status_code=403,
+                code="FORBIDDEN",
+                message="Insufficient permissions.",
+            )
+        return current_user
+
+    return check_role

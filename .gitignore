@@ -64,3 +64,9 @@ logs/
 Thumbs.db
 *.swp
 *~
+
+# Local agent docs (preserving tracked teammate docs/)
+docs/
+GEMINI.md
+AGENTS.md
+uv.lock
