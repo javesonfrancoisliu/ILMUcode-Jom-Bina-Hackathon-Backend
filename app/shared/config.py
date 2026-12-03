@@ -50,6 +50,12 @@ class Settings(BaseSettings):
     match_top_roommates: int = 12
     match_max_bundles: int = 3
 
+    chat_timeout_seconds: int = 30
+    chat_max_tool_calls: int = 3
+    chat_max_history: int = 12
+    chat_max_reply_chars: int = 800
+    chat_max_messages_per_session: int = 50
+
     contact_requests_enabled: bool = True
 
     resend_api_key: str = ""

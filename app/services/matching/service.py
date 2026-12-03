@@ -240,6 +240,7 @@ async def run_match(
         run.steps = []
         run.error = None
         run.diagnostics = {}
+        run.context = {}
         run.finished_at = None
     await session.flush()
 
@@ -264,6 +265,7 @@ async def run_match(
                 "rewrite_count": 0,
                 "bundle_count": 0,
             }
+            run.context = {}
             await session.commit()
             questions = [REQUIRED_FIELDS[key] for key in missing]
             return MatchResult(
@@ -332,6 +334,12 @@ async def run_match(
                 "warnings": [],
                 "rewrite_count": 0,
                 "bundle_count": 0,
+            }
+            run.context = {
+                "profile": student.model_dump(mode="json"),
+                "units": [unit.public() for unit in ranked_units],
+                "roommates": [roommate.public() for roommate in ranked_roommates],
+                "bundles": [],
             }
             await session.commit()
             relax = [value for value in RELAXATIONS.values()]
@@ -421,6 +429,12 @@ async def run_match(
             "warnings": list(warnings),
             "rewrite_count": rewrite_count,
             "bundle_count": len(bundles),
+        }
+        run.context = {
+            "profile": student.model_dump(mode="json"),
+            "units": [unit.public() for unit in ranked_units],
+            "roommates": [roommate.public() for roommate in ranked_roommates],
+            "bundles": bundles,
         }
         logger.info(
             "match run complete: run_id=%s fallback=%s fallback_reason=%s tokens=%s "

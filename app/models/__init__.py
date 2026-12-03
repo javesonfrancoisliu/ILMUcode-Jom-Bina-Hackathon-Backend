@@ -2,6 +2,7 @@
 
 from app.models.base import Base
 from app.models.billing import CreditEntry, Plan, Subscription
+from app.models.chat import ChatMessage, ChatSession
 from app.models.contact import ContactRequest
 from app.models.inquiry import Inquiry, Quote
 from app.models.match import MatchBundle, MatchRun
@@ -18,6 +19,8 @@ __all__ = [
     "UnitPhoto",
     "MatchRun",
     "MatchBundle",
+    "ChatMessage",
+    "ChatSession",
     "ContactRequest",
     "Inquiry",
     "Quote",

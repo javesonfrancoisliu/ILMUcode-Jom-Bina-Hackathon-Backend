@@ -12,6 +12,8 @@ def test_p2_routes_are_registered() -> None:
     paths = set(app.openapi()["paths"])
     assert "/api/v1/matches/run" in paths
     assert "/api/v1/matches/runs/{run_id}" in paths
+    assert "/api/v1/matches/runs/{run_id}/chat" in paths
+    assert "/api/v1/matches/chat/{session_id}" in paths
     assert "/api/v1/matches/{bundle_id}" in paths
     assert "/api/v1/me/agent-profile" in paths
     assert "/api/v1/me/profile" in paths

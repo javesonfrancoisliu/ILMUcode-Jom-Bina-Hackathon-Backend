@@ -5,6 +5,8 @@ from typing import Literal
 from app.models import (
     AgentProfile,
     Base,
+    ChatMessage,
+    ChatSession,
     ContactRequest,
     CreditEntry,
     Inquiry,
@@ -29,6 +31,8 @@ GenderPolicy = Literal["any", "female", "male"]
 __all__ = [
     "AgentProfile",
     "Base",
+    "ChatMessage",
+    "ChatSession",
     "ContactRequest",
     "CreditEntry",
     "GenderPolicy",
