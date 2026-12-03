@@ -1,3 +1,5 @@
+"""HTTP routes for inquiries, quotes and agent quota."""
+
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query
@@ -29,6 +31,7 @@ async def create_inquiry_route(
     student: Annotated[User, Depends(require_role("student"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> InquiryOut:
+    """Create an inquiry for a published unit."""
     return await create_inquiry(db, student, payload)
 
 
@@ -39,6 +42,7 @@ async def list_agent_inquiries_route(
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
     cursor: str | None = None,
 ) -> CursorPage[AgentInquiryOut]:
+    """List the owning agent's inquiry inbox."""
     return await list_agent_inquiries(
         db,
         agent_id=agent.id,
@@ -52,6 +56,7 @@ async def get_agent_quota_route(
     agent: Annotated[User, Depends(require_role("agent"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> AgentQuotaOut:
+    """Return the agent's plan and remaining quote credits."""
     return await get_agent_quota(db, agent.id)
 
 
@@ -66,4 +71,5 @@ async def create_quote_route(
     agent: Annotated[User, Depends(require_role("agent"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> QuoteOut:
+    """Send a quote and spend one credit."""
     return await create_quote(db, agent, inquiry_id, payload)

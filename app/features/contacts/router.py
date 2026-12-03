@@ -1,3 +1,5 @@
+"""HTTP routes for contact reveal, student cards and the agent inbox."""
+
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, Request, Response
@@ -35,6 +37,7 @@ async def request_unit_contact(
     student: Annotated[User, Depends(require_role("student"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> ContactCard:
+    """Reveal an agent's opted-in contact details for a published unit."""
     settings = get_app_settings(request)
     card = await request_contact(
         db,
@@ -55,6 +58,7 @@ async def get_my_contact_request(
     student: Annotated[User, Depends(require_role("student"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> ContactCard:
+    """Return my contact request."""
     card = await get_contact_card(db, request_id=request_id, student_id=student.id)
     response.headers["Cache-Control"] = "no-store"
     return card
@@ -70,6 +74,7 @@ async def list_my_contact_requests(
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
     cursor: str | None = None,
 ) -> CursorPage[ContactRequestOut]:
+    """List my contact requests."""
     return await list_agent_contact_requests(
         db,
         agent_id=agent.id,
@@ -88,6 +93,7 @@ async def update_my_contact_request(
     agent: Annotated[User, Depends(require_role("agent"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> ContactStatusOut:
+    """Update my contact request."""
     return await update_contact_request_status(
         db,
         agent_id=agent.id,

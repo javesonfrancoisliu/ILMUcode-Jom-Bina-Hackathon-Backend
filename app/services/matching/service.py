@@ -63,6 +63,7 @@ RELAXATIONS: dict[str, str] = {
 
 
 def _prefs(raw: dict[str, Any] | None) -> Prefs:
+    """Parse stored JSON preferences into the typed Prefs model."""
     try:
         return Prefs.model_validate(raw or {})
     except Exception:
@@ -70,12 +71,14 @@ def _prefs(raw: dict[str, Any] | None) -> Prefs:
 
 
 def _first_name(full_name: str | None) -> str | None:
+    """Return the first word of a full name."""
     if not full_name:
         return None
     return full_name.strip().split()[0][:40]
 
 
 def _to_unit(unit: Unit, prop: Property, agent: AgentProfile, photo_count: int) -> UnitCandidate:
+    """Convert a unit row into the safe LLM candidate view."""
     return UnitCandidate(
         unit_id=unit.id,
         property_id=prop.id,
@@ -112,6 +115,7 @@ def _roommate_ready(profile: StudentProfile) -> bool:
 
 
 def _to_roommate(profile: StudentProfile, user: User) -> RoommateCandidate:
+    """Convert a student profile into the safe roommate candidate view."""
     return RoommateCandidate(
         student_id=user.id,
         first_name=_first_name(user.full_name),
@@ -125,6 +129,7 @@ def _to_roommate(profile: StudentProfile, user: User) -> RoommateCandidate:
 
 
 def _missing_fields(profile: StudentProfile) -> list[str]:
+    """Return the profile fields required before matching."""
     missing: list[str] = []
     if not (profile.university or "").strip():
         missing.append("university")
@@ -148,6 +153,7 @@ def relaxation_suggestions() -> list[str]:
 
 
 def _agent_summary(unit: UnitCandidate) -> AgentSummary:
+    """Build the safe agent summary shown in a bundle."""
     minutes = unit.agent_response_time_minutes
     if minutes >= 60:
         hours = minutes // 60
@@ -166,6 +172,7 @@ def _agent_summary(unit: UnitCandidate) -> AgentSummary:
 async def resolve_student(
     session: AsyncSession, *, student_id: str | None = None, email: str | None = None
 ) -> tuple[User, StudentProfile] | None:
+    """Resolve a student and profile by id or email."""
     stmt = select(User, StudentProfile).join(StudentProfile, StudentProfile.user_id == User.id)
     if student_id:
         stmt = stmt.where(User.id == student_id)
@@ -239,6 +246,7 @@ async def run_match(
     steps: list[dict[str, str]] = []
 
     def add_step(label: str, state: str = "done") -> None:
+        """Record a progress step on the match run."""
         steps.append({"label": label, "state": state})
         run.steps = list(steps)
 

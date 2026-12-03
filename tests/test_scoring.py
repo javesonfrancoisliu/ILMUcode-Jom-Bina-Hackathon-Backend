@@ -21,6 +21,7 @@ from tests.helpers import make_profile, make_roommate, make_unit, roommate_set, 
 
 
 def test_hard_filters_exclude_over_budget_late_long_lease_and_wrong_gender() -> None:
+    """Test hard filters exclude over budget late long lease and wrong gender."""
     profile = make_profile()
     ranked = rank_units(profile, unit_set(), limit=8)
     ids = {u.unit_id for u in ranked}
@@ -35,12 +36,14 @@ def test_hard_filters_exclude_over_budget_late_long_lease_and_wrong_gender() -> 
 
 
 def test_hard_filter_respects_unknown_gender() -> None:
+    """Test hard filter respects unknown gender."""
     profile = make_profile(prefs=make_profile().prefs.model_copy(update={"gender": None}))
     ids = {u.unit_id for u in rank_units(profile, unit_set(), 8)}
     assert "un_male" in ids
 
 
 def test_budget_score_rewards_headroom_and_zero_over_budget() -> None:
+    """Test budget score rewards headroom and zero over budget."""
     profile = make_profile()
     cheap = make_unit("un_cheap", rent_sen=48000)
     at_limit = make_unit("un_at_limit", rent_sen=90000)
@@ -52,6 +55,7 @@ def test_budget_score_rewards_headroom_and_zero_over_budget() -> None:
 
 
 def test_commute_is_near_for_sunway_and_far_for_puchong() -> None:
+    """Test commute is near for sunway and far for puchong."""
     profile = make_profile()
     near = make_unit("un_near")
     far = make_unit("un_far", lat=3.0300, lng=101.6200)
@@ -61,6 +65,7 @@ def test_commute_is_near_for_sunway_and_far_for_puchong() -> None:
 
 
 def test_amenities_score_uses_preferred_overlap() -> None:
+    """Test amenities score uses preferred overlap."""
     profile = make_profile()
     full = make_unit("un_full")
     partial = make_unit("un_partial", amenities=["wifi"])
@@ -72,6 +77,7 @@ def test_amenities_score_uses_preferred_overlap() -> None:
 
 
 def test_unit_fit_breakdown_shape_and_bounds() -> None:
+    """Test unit fit breakdown shape and bounds."""
     fit, breakdown = unit_fit(make_profile(), make_unit())
     assert set(breakdown) == {
         "budget",
@@ -86,6 +92,7 @@ def test_unit_fit_breakdown_shape_and_bounds() -> None:
 
 
 def test_room_type_preference_affects_unit_fit() -> None:
+    """Test room type preference affects unit fit."""
     profile = make_profile()
     single = make_unit("un_single", room_type="single")
     sharing = make_unit("un_sharing", room_type="sharing")
@@ -99,6 +106,7 @@ def test_room_type_preference_affects_unit_fit() -> None:
 
 
 def test_roommate_hard_filters() -> None:
+    """Test roommate hard filters."""
     profile = make_profile()
     ids = {r.student_id for r in rank_roommates(profile, roommate_set(), 12)}
 
@@ -110,6 +118,7 @@ def test_roommate_hard_filters() -> None:
 
 
 def test_roommate_fit_prefers_similar_lifestyle() -> None:
+    """Test roommate fit prefers similar lifestyle."""
     profile = make_profile()
     similar = make_roommate("stu_nurul")
     different = make_roommate(
@@ -124,12 +133,14 @@ def test_roommate_fit_prefers_similar_lifestyle() -> None:
 
 
 def test_rank_limits_are_respected() -> None:
+    """Test rank limits are respected."""
     profile = make_profile()
     assert len(rank_units(profile, unit_set(), limit=2)) == 2
     assert len(rank_roommates(profile, roommate_set(), limit=1)) == 1
 
 
 def test_fallback_bundles_are_safe_sorted_and_bounded() -> None:
+    """Test fallback bundles are safe sorted and bounded."""
     profile = make_profile()
     units = rank_units(profile, unit_set(), 8)
     roommates = rank_roommates(profile, roommate_set(), 12)
@@ -151,6 +162,7 @@ def test_fallback_bundles_are_safe_sorted_and_bounded() -> None:
 
 
 def test_fallback_respects_preferred_roommate_gender() -> None:
+    """Test fallback respects preferred roommate gender."""
     profile = make_profile()  # prefers female roommates
     units = rank_units(profile, unit_set(), 8)
     roommates = rank_roommates(profile, roommate_set(), 12)
@@ -162,6 +174,7 @@ def test_fallback_respects_preferred_roommate_gender() -> None:
 
 
 def test_fallback_bundles_work_without_roommates() -> None:
+    """Test fallback bundles work without roommates."""
     profile = make_profile()
     units = rank_units(profile, unit_set(), 8)
 
@@ -173,6 +186,7 @@ def test_fallback_bundles_work_without_roommates() -> None:
 
 
 def test_band_thresholds() -> None:
+    """Test band thresholds."""
     assert band_for(80) == "strong"
     assert band_for(79) == "good"
     assert band_for(65) == "good"
@@ -180,6 +194,7 @@ def test_band_thresholds() -> None:
 
 
 def test_unit_passes_filters_accepts_available_before_move_in() -> None:
+    """Test unit passes filters accepts available before move in."""
     profile = make_profile(move_in_date=date(2027, 2, 1))
     unit = make_unit("un_early", available_from=date(2027, 1, 1))
     assert unit_passes_filters(profile, unit) is True

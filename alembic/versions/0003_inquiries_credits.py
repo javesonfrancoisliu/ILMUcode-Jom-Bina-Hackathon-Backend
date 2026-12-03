@@ -32,6 +32,7 @@ PLAN_SEEDS = (
 
 
 def upgrade() -> None:
+    """Add plans, subscriptions, credits, inquiries and quotes."""
     bind = op.get_bind()
     Plan.__table__.create(bind=bind, checkfirst=True)
     Subscription.__table__.create(bind=bind, checkfirst=True)
@@ -51,6 +52,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    """Drop the inquiry, quote and credit tables."""
     bind = op.get_bind()
     Quote.__table__.drop(bind=bind, checkfirst=True)
     Inquiry.__table__.drop(bind=bind, checkfirst=True)

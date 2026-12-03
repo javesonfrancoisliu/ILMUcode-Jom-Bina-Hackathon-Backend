@@ -22,8 +22,10 @@ depends_on = None
 
 
 def upgrade() -> None:
+    """Add the contact_requests table if it is missing."""
     ContactRequest.__table__.create(bind=op.get_bind(), checkfirst=True)
 
 
 def downgrade() -> None:
+    """Drop the contact_requests table."""
     ContactRequest.__table__.drop(bind=op.get_bind(), checkfirst=True)

@@ -1,3 +1,5 @@
+"""HTTP routes for starting, polling and reading match runs."""
+
 from typing import Annotated, cast
 
 import structlog
@@ -36,6 +38,7 @@ async def _execute_match(
     *,
     force_refresh: bool,
 ) -> None:
+    """Run a queued match in the background task."""
     state = getattr(app, "state", None)
     session_maker = getattr(state, "session_maker", None)
     if not isinstance(session_maker, async_sessionmaker):
@@ -71,6 +74,7 @@ async def start_match(
     db: Annotated[AsyncSession, Depends(get_db)],
     payload: MatchRunRequest | None = None,
 ) -> MatchRunAccepted:
+    """Queue a match run and return 202 with its run id."""
     payload = payload or MatchRunRequest()
 
     if not payload.force_refresh:
@@ -103,6 +107,7 @@ async def get_match_run(
     student: Annotated[User, Depends(require_role("student"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> MatchRunOut:
+    """Poll a match run and return its steps and bundles."""
     run = await get_run_for_student(db, run_id, student.id)
     if run is None:
         raise AppError(
@@ -132,6 +137,7 @@ async def get_match_bundle(
     student: Annotated[User, Depends(require_role("student"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> BundleResult:
+    """Return one bundle owned by the current student."""
     bundle = await get_bundle_for_student(db, bundle_id, student.id)
     if bundle is None:
         raise AppError(

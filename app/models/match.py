@@ -21,6 +21,7 @@ from app.models.base import Base, new_id, utcnow
 
 
 class MatchRun(Base):
+    """One matching run, including steps and diagnostics."""
     __tablename__ = "match_runs"
     __table_args__ = (
         CheckConstraint(
@@ -49,6 +50,7 @@ class MatchRun(Base):
 
 
 class MatchBundle(Base):
+    """One persisted bundle for a matching run."""
     __tablename__ = "match_bundles"
     __table_args__ = (
         CheckConstraint("band IN ('strong','good','stretch')", name="ck_match_bundles_band"),

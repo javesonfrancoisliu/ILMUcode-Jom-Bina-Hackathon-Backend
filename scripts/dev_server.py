@@ -18,6 +18,7 @@ import uvicorn
 
 
 def _serve_with_selector_loop(server: uvicorn.Server) -> None:
+    """Serve uvicorn on a selector event loop."""
     loop = asyncio.SelectorEventLoop(selectors.SelectSelector())
     try:
         loop.run_until_complete(server.serve())
@@ -26,6 +27,7 @@ def _serve_with_selector_loop(server: uvicorn.Server) -> None:
 
 
 def main() -> None:
+    """Run the script entry point."""
     if sys.platform == "win32":
         # psycopg async is incompatible with ProactorEventLoop.
         config = uvicorn.Config("app.main:app", host="127.0.0.1", port=8000)

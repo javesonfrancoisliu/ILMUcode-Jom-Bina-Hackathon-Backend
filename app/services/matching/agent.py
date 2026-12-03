@@ -74,6 +74,7 @@ name the alternative and the number that justifies it."""
 def _comparison_facts(
     profile: StudentProfileView, units: list[UnitCandidate]
 ) -> dict[str, Any]:
+    """Precompute rent, commute and upfront-cost comparisons."""
     if not units:
         return {}
     rents = [unit.rent_sen for unit in units]
@@ -116,6 +117,7 @@ def _comparison_facts(
 
 
 def _dumps(value: Any) -> str:
+    """Serialize a value to JSON for the model or logs."""
     return json.dumps(value, ensure_ascii=False, default=str)
 
 
@@ -124,6 +126,7 @@ def build_messages(
     units: list[UnitCandidate],
     roommates: list[RoommateCandidate],
 ) -> list[dict[str, Any]]:
+    """Build the system and user messages for the LLM."""
     bio = (profile.bio or "").strip()[:800]
     user_payload = {
         "student": {
@@ -152,6 +155,7 @@ def build_messages(
 
 
 def extract_json(text: str) -> dict[str, Any] | None:
+    """Extract the first JSON object from model text."""
     cleaned = text.strip()
     if cleaned.startswith("```"):
         cleaned = cleaned.strip("`")
@@ -170,6 +174,7 @@ def extract_json(text: str) -> dict[str, Any] | None:
 
 
 def _clip_text(text: str, limit: int) -> str:
+    """Trim whitespace and clip text to a length limit."""
     cleaned = " ".join(text.split())
     if len(cleaned) <= limit:
         return cleaned
@@ -182,6 +187,7 @@ def _clip_text(text: str, limit: int) -> str:
 
 
 def _as_score(value: object) -> int | None:
+    """Coerce a model value to a 0-100 integer score."""
     if isinstance(value, bool):
         return None
     if isinstance(value, (int, float)):
@@ -195,6 +201,7 @@ def _as_score(value: object) -> int | None:
 
 
 def _normalize_payload(payload: dict[str, Any]) -> dict[str, Any]:
+    """Clamp common schema overages before Pydantic validation."""
     raw_bundles = payload.get("bundles")
     bundles: list[dict[str, Any]] = []
     if isinstance(raw_bundles, list):
@@ -234,6 +241,7 @@ def _normalize_payload(payload: dict[str, Any]) -> dict[str, Any]:
 
 
 def _validation_reason(exc: Exception) -> str:
+    """Return the first precise Pydantic error for the repair prompt."""
     errors = getattr(exc, "errors", None)
     if callable(errors):
         try:
@@ -249,6 +257,7 @@ def _validation_reason(exc: Exception) -> str:
 
 
 def _parse_output(text: str) -> tuple[LLMOutput | None, str | None]:
+    """Parse and normalize an LLM JSON response."""
     payload = extract_json(text)
     if payload is None:
         return None, "response was not valid JSON"
@@ -264,6 +273,7 @@ async def _repair(
     bad_output: str,
     error: str,
 ) -> tuple[LLMOutput | None, dict[str, int]]:
+    """Ask the model once to repair an invalid JSON response."""
     repair_messages = [
         *messages,
         {"role": "assistant", "content": bad_output[:4000]},

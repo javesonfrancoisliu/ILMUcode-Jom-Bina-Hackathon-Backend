@@ -1,3 +1,5 @@
+"""Read and update the authenticated student's profile."""
+
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.features.student_profile.schemas import StudentProfileUpdate
@@ -6,6 +8,7 @@ from app.shared import AppError, User, utcnow
 
 
 async def get_or_create_student_profile(db: AsyncSession, user: User) -> StudentProfile:
+    """Return the student profile, creating a blank one if needed."""
     profile = await db.get(StudentProfile, user.id)
     if profile is None:
         profile = StudentProfile(user_id=user.id)
@@ -20,6 +23,7 @@ async def update_student_profile(
     user: User,
     payload: StudentProfileUpdate,
 ) -> StudentProfile:
+    """Apply a partial student-profile update and validate budget order."""
     profile = await get_or_create_student_profile(db, user)
     changes = payload.model_dump(exclude_unset=True)
     for field, value in changes.items():
@@ -49,6 +53,7 @@ async def update_student_visibility(
     user: User,
     matchable: bool,
 ) -> StudentProfile:
+    """Toggle whether the student is matchable."""
     profile = await get_or_create_student_profile(db, user)
     profile.matchable = matchable
     profile.updated_at = utcnow()

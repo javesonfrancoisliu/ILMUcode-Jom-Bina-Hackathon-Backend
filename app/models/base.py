@@ -9,6 +9,7 @@ from sqlalchemy.orm import DeclarativeBase
 
 
 class Base(DeclarativeBase):
+    """Declarative base for all SQLAlchemy models."""
     pass
 
 
@@ -18,4 +19,5 @@ def new_id(prefix: str) -> str:
 
 
 def utcnow() -> datetime:
+    """Return the current UTC time."""
     return datetime.now(UTC)

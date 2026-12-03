@@ -1,3 +1,5 @@
+"""Application settings loaded from environment variables and the root .env file."""
+
 import json
 from functools import lru_cache
 from typing import Annotated
@@ -8,6 +10,7 @@ from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 
 def _normalize_origin_items(items: list[object]) -> list[str]:
+    """Validate and clean a list of CORS origins."""
     origins: list[str] = []
     for item in items:
         if not isinstance(item, str):
@@ -22,6 +25,7 @@ def _normalize_origin_items(items: list[object]) -> list[str]:
 
 
 class Settings(BaseSettings):
+    """Application settings loaded from environment variables and .env."""
     model_config = SettingsConfigDict(env_file=".env", extra="ignore", case_sensitive=False)
 
     app_env: str = "local"
@@ -54,6 +58,7 @@ class Settings(BaseSettings):
     @field_validator("cors_origins", mode="before")
     @classmethod
     def parse_cors_origins(cls, value: object) -> list[str]:
+        """Parse a JSON array or comma-separated CORS origin list."""
         if isinstance(value, list):
             return _normalize_origin_items(value)
         if isinstance(value, str):
@@ -70,15 +75,18 @@ class Settings(BaseSettings):
 
     @property
     def llm_enabled(self) -> bool:
+        """Return whether the LLM is enabled and configured."""
         return self.match_agent_enabled and bool(self.deepseek_api_key.strip())
 
 
 @lru_cache
 def get_settings() -> Settings:
+    """Return the cached application settings."""
     return Settings()
 
 
 def get_app_settings(request: Request) -> Settings:
+    """Return settings from app state or the cached defaults."""
     state_settings = getattr(request.app.state, "settings", None)
     if isinstance(state_settings, Settings):
         return state_settings

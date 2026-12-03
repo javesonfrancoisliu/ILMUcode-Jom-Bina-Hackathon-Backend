@@ -35,6 +35,7 @@ async def _link_existing(
     student_clerk_sub: str | None,
     agent_clerk_sub: str | None,
 ) -> None:
+    """Bind existing demo accounts to real Clerk subjects."""
     for email, sub in (
         ("aina@student.demo", student_clerk_sub),
         ("faizal@agent.demo", agent_clerk_sub),
@@ -58,6 +59,7 @@ async def seed(
     student_clerk_sub: str | None = None,
     agent_clerk_sub: str | None = None,
 ) -> None:
+    """Seed the demo dataset if it is not already present."""
     await init_models()
     async with SessionLocal() as session:
         existing = await session.scalar(select(User).where(User.email == "aina@student.demo"))
@@ -380,6 +382,7 @@ async def seed(
 
 
 def main() -> None:
+    """Run the script entry point."""
     parser = argparse.ArgumentParser(description="Seed the RentAja demo dataset.")
     parser.add_argument(
         "--student-clerk-sub",

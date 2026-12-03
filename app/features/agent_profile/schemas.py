@@ -1,9 +1,12 @@
+"""Request and response shapes for the agent profile."""
+
 from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, Field
 
 
 class AgentProfileOut(BaseModel):
+    """Agent profile returned by the API."""
     model_config = ConfigDict(from_attributes=True)
 
     user_id: str
@@ -23,6 +26,7 @@ class AgentProfileOut(BaseModel):
 
 
 class AgentProfileUpdate(BaseModel):
+    """Partial update payload for the agent profile."""
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     display_name: str | None = Field(default=None, max_length=120)

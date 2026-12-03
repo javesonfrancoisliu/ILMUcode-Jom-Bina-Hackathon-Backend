@@ -1,3 +1,5 @@
+"""HTTP routes for the authenticated student's profile."""
+
 from typing import Annotated
 
 from fastapi import APIRouter, Depends
@@ -24,6 +26,7 @@ async def get_my_student_profile(
     student: Annotated[User, Depends(require_role("student"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> StudentProfileOut:
+    """Return my student profile."""
     profile = await get_or_create_student_profile(db, student)
     return StudentProfileOut.model_validate(profile)
 
@@ -35,6 +38,7 @@ async def update_my_student_profile(
     student: Annotated[User, Depends(require_role("student"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> StudentProfileOut:
+    """Update my student profile."""
     profile = await update_student_profile(db, student, payload)
     return StudentProfileOut.model_validate(profile)
 
@@ -45,5 +49,6 @@ async def update_my_student_visibility(
     student: Annotated[User, Depends(require_role("student"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> StudentProfileOut:
+    """Update my student visibility."""
     profile = await update_student_visibility(db, student, payload.matchable)
     return StudentProfileOut.model_validate(profile)

@@ -1,3 +1,5 @@
+"""Request and response shapes for inquiries and quotes."""
+
 from datetime import date, datetime
 from typing import Literal
 
@@ -8,6 +10,7 @@ QuoteStatus = Literal["sent", "accepted", "declined", "expired"]
 
 
 class InquiryCreate(BaseModel):
+    """Payload for creating an inquiry."""
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     unit_id: str = Field(min_length=1, max_length=48)
@@ -16,6 +19,7 @@ class InquiryCreate(BaseModel):
 
 
 class InquiryOut(BaseModel):
+    """Student-facing inquiry response."""
     inquiry_id: str
     unit_id: str
     unit_title: str | None = None
@@ -26,6 +30,7 @@ class InquiryOut(BaseModel):
 
 
 class AgentInquiryOut(BaseModel):
+    """Agent-side inquiry inbox item."""
     inquiry_id: str
     unit_id: str
     unit_title: str | None = None
@@ -42,6 +47,7 @@ class AgentInquiryOut(BaseModel):
 
 
 class QuoteCreate(BaseModel):
+    """Payload for sending a quote."""
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     rent_sen: int = Field(gt=0, le=2_147_483_647)
@@ -53,6 +59,7 @@ class QuoteCreate(BaseModel):
 
 
 class QuoteOut(BaseModel):
+    """Agent-facing quote response with remaining credits."""
     quote_id: str
     inquiry_id: str
     status: QuoteStatus
@@ -67,6 +74,7 @@ class QuoteOut(BaseModel):
 
 
 class AgentQuotaOut(BaseModel):
+    """Agent plan and quote-credit balance."""
     plan_id: str
     quote_allowance: int
     credits_used: int

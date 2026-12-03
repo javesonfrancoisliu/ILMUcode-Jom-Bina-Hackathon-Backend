@@ -1,3 +1,5 @@
+"""Inquiry, quote and credit-ledger operations."""
+
 import base64
 import binascii
 import json
@@ -36,6 +38,7 @@ DEFAULT_QUOTE_ALLOWANCE = 10
 
 
 def _encode_cursor(created_at: datetime, item_id: str) -> str:
+    """Encode a created-at/id pagination cursor."""
     payload = json.dumps(
         {"created_at": created_at.astimezone(UTC).isoformat(), "id": item_id},
         separators=(",", ":"),
@@ -44,6 +47,7 @@ def _encode_cursor(created_at: datetime, item_id: str) -> str:
 
 
 def _decode_cursor(cursor: str) -> tuple[datetime, str]:
+    """Decode and validate a pagination cursor."""
     try:
         raw = base64.b64decode(cursor.encode("ascii"), altchars=b"-_", validate=True)
         data = json.loads(raw.decode("utf-8"))
@@ -71,6 +75,7 @@ def _decode_cursor(cursor: str) -> tuple[datetime, str]:
 
 
 async def _resolve_plan(db: AsyncSession, agent_id: str) -> tuple[str, int]:
+    """Resolve the agent's active plan and quote allowance."""
     row = (
         await db.execute(
             select(Plan.id, Plan.quote_allowance)
@@ -92,6 +97,7 @@ async def _resolve_plan(db: AsyncSession, agent_id: str) -> tuple[str, int]:
 
 
 async def _credit_balance(db: AsyncSession, agent_id: str, allowance: int) -> int:
+    """Compute remaining quote credits from the ledger."""
     total = await db.scalar(
         select(func.coalesce(func.sum(CreditEntry.delta), 0)).where(
             CreditEntry.agent_id == agent_id
@@ -101,6 +107,7 @@ async def _credit_balance(db: AsyncSession, agent_id: str, allowance: int) -> in
 
 
 async def get_agent_quota(db: AsyncSession, agent_id: str) -> AgentQuotaOut:
+    """Return the agent's plan and credit balance."""
     plan_id, allowance = await _resolve_plan(db, agent_id)
     remaining = await _credit_balance(db, agent_id, allowance)
     return AgentQuotaOut(
@@ -116,6 +123,7 @@ async def create_inquiry(
     student: User,
     payload: InquiryCreate,
 ) -> InquiryOut:
+    """Create one active inquiry for a published unit."""
     row = (
         await db.execute(
             select(Unit, Property)
@@ -182,6 +190,7 @@ async def list_agent_inquiries(
     limit: int,
     cursor: str | None,
 ) -> CursorPage[AgentInquiryOut]:
+    """List the owning agent's inquiries with cursor pagination."""
     stmt = (
         select(Inquiry, Unit, User, StudentProfile)
         .join(Unit, Unit.id == Inquiry.unit_id)
@@ -252,6 +261,7 @@ async def create_quote(
     inquiry_id: str,
     payload: QuoteCreate,
 ) -> QuoteOut:
+    """Create a quote and spend one credit under an advisory lock."""
     now = utcnow()
     expires_at = now + timedelta(hours=payload.expires_in_hours)
     async with db.begin():

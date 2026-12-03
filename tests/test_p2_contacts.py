@@ -29,6 +29,7 @@ from app.shared import Settings, create_engine_and_sessionmaker, new_id, utcnow
 
 
 def _generate_rsa_jwk_pair() -> tuple[rsa.RSAPrivateKey, dict[str, object]]:
+    """Generate a test RSA key and JWKS payload."""
     private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     public_jwk = json.loads(RSAAlgorithm.to_jwk(private_key.public_key()))
     public_jwk["kid"] = "test-kid-1"
@@ -38,6 +39,7 @@ def _generate_rsa_jwk_pair() -> tuple[rsa.RSAPrivateKey, dict[str, object]]:
 
 
 def _sign_token(private_key: rsa.RSAPrivateKey, *, sub: str) -> str:
+    """Sign a short-lived test JWT."""
     now = datetime.now(tz=UTC)
     payload: dict[str, object] = {
         "iss": "https://clerk.test",
@@ -49,6 +51,7 @@ def _sign_token(private_key: rsa.RSAPrivateKey, *, sub: str) -> str:
 
 
 async def _postgres_or_skip(database_url: str) -> None:
+    """Skip the test when Postgres is unavailable."""
     engine, _ = create_engine_and_sessionmaker(database_url)
     try:
         async with engine.connect() as conn:
@@ -61,6 +64,7 @@ async def _postgres_or_skip(database_url: str) -> None:
 
 
 async def _seed(database_url: str) -> dict[str, str]:
+    """Seed the test database."""
     engine, session_maker = create_engine_and_sessionmaker(database_url)
     try:
         async with session_maker() as session, session.begin():
@@ -247,6 +251,7 @@ async def _seed(database_url: str) -> dict[str, str]:
 
 
 def _app_settings(database_url: str) -> Settings:
+    """Build app settings for tests."""
     return Settings(
         database_url=database_url,
         clerk_jwks_url="https://clerk.test/.well-known/jwks.json",
@@ -258,6 +263,7 @@ def _app_settings(database_url: str) -> Settings:
 async def test_contact_request_reveal_cooldown_inbox_and_status(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """Test contact request reveal cooldown inbox and status."""
     clear_jwks_cache()
     base_url = Settings().database_url
     await _postgres_or_skip(base_url)
@@ -397,6 +403,7 @@ async def test_contact_request_reveal_cooldown_inbox_and_status(
 
 
 async def test_contact_request_daily_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Test contact request daily limit."""
     clear_jwks_cache()
     base_url = Settings().database_url
     await _postgres_or_skip(base_url)
@@ -441,6 +448,7 @@ async def test_contact_request_daily_limit(monkeypatch: pytest.MonkeyPatch) -> N
 
 
 async def test_agent_profile_channel_toggles(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Test agent profile channel toggles."""
     clear_jwks_cache()
     base_url = Settings().database_url
     await _postgres_or_skip(base_url)

@@ -1,3 +1,5 @@
+"""Central model re-exports and shared type aliases."""
+
 from typing import Literal
 
 from app.models import (

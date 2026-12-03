@@ -18,6 +18,7 @@ from app.models.base import Base, new_id, utcnow
 
 
 class Plan(Base):
+    """Subscription plan and its listing and quote limits."""
     __tablename__ = "plans"
 
     id: Mapped[str] = mapped_column(String(32), primary_key=True)
@@ -30,6 +31,7 @@ class Plan(Base):
 
 
 class Subscription(Base):
+    """An agent's subscription to a plan."""
     __tablename__ = "subscriptions"
     __table_args__ = (
         CheckConstraint(
@@ -58,6 +60,7 @@ class Subscription(Base):
 
 
 class CreditEntry(Base):
+    """One append-only quote-credit movement."""
     __tablename__ = "credit_entries"
     __table_args__ = (
         Index("ix_credit_entries_agent_created", "agent_id", "created_at"),

@@ -12,6 +12,7 @@ from tests.helpers import make_profile, make_unit, roommate_set, unit_set
 
 
 def _raw(unit_id: str = "un_close", **overrides) -> dict:
+    """Build a raw model bundle for validation tests."""
     data = dict(
         unit_id=unit_id,
         roommate_ids=["stu_nurul"],
@@ -28,6 +29,7 @@ def _raw(unit_id: str = "un_close", **overrides) -> dict:
 
 
 def _context():
+    """Build the profile, unit and roommate fixture."""
     profile = make_profile()
     units = rank_units(profile, unit_set(), 8)
     roommates = rank_roommates(profile, roommate_set(), 12)
@@ -35,6 +37,7 @@ def _context():
 
 
 def test_unknown_unit_is_dropped() -> None:
+    """Test unknown unit is dropped."""
     profile, units, roommates = _context()
     bundles, warnings = validate_bundles(profile, units, roommates, [_raw("un_missing")])
     assert bundles == []
@@ -42,6 +45,7 @@ def test_unknown_unit_is_dropped() -> None:
 
 
 def test_duplicate_units_are_dropped() -> None:
+    """Test duplicate units are dropped."""
     profile, units, roommates = _context()
     bundles, _ = validate_bundles(
         profile, units, roommates, [_raw("un_close"), _raw("un_close")]
@@ -50,6 +54,7 @@ def test_duplicate_units_are_dropped() -> None:
 
 
 def test_scores_are_recomputed_not_trusted() -> None:
+    """Test scores are recomputed not trusted."""
     profile, units, roommates = _context()
     bundles, _ = validate_bundles(profile, units, roommates, [_raw(score=1, unit_fit=1)])
     assert bundles[0]["score"] >= 1
@@ -65,6 +70,7 @@ def test_scores_are_recomputed_not_trusted() -> None:
 
 
 def test_contact_details_in_explanation_are_replaced() -> None:
+    """Test contact details in explanation are replaced."""
     profile, units, roommates = _context()
     bundles, warnings = validate_bundles(
         profile, units, roommates, [_raw(why="Call the agent at +60123456789 now!")]
@@ -75,6 +81,7 @@ def test_contact_details_in_explanation_are_replaced() -> None:
 
 
 def test_email_in_tradeoffs_is_removed() -> None:
+    """Test email in tradeoffs is removed."""
     profile, units, roommates = _context()
     bundles, _ = validate_bundles(
         profile, units, roommates, [_raw(tradeoffs=["Email faizal@example.com"])]
@@ -83,6 +90,7 @@ def test_email_in_tradeoffs_is_removed() -> None:
 
 
 def test_claimed_missing_amenity_replaces_copy() -> None:
+    """Test claimed missing amenity replaces copy."""
     profile, units, roommates = _context()
     no_parking = next(u for u in units if u.unit_id == "un_cheap")
     assert claims_missing_amenity("Free parking included", no_parking) is True
@@ -94,6 +102,7 @@ def test_claimed_missing_amenity_replaces_copy() -> None:
 
 
 def test_false_price_superlative_replaces_copy() -> None:
+    """Test false price superlative replaces copy."""
     profile, units, roommates = _context()
     bundles, warnings = validate_bundles(
         profile,
@@ -106,6 +115,7 @@ def test_false_price_superlative_replaces_copy() -> None:
 
 
 def test_true_price_superlative_is_kept() -> None:
+    """Test true price superlative is kept."""
     profile, units, roommates = _context()
     bundles, warnings = validate_bundles(
         profile,
@@ -118,6 +128,7 @@ def test_true_price_superlative_is_kept() -> None:
 
 
 def test_negated_superlative_is_not_treated_as_a_claim() -> None:
+    """Test negated superlative is not treated as a claim."""
     profile, units, roommates = _context()
     bundles, warnings = validate_bundles(
         profile,
@@ -130,6 +141,7 @@ def test_negated_superlative_is_not_treated_as_a_claim() -> None:
 
 
 def test_false_closest_claim_replaces_copy() -> None:
+    """Test false closest claim replaces copy."""
     profile, units, roommates = _context()
     bundles, warnings = validate_bundles(
         profile,
@@ -142,6 +154,7 @@ def test_false_closest_claim_replaces_copy() -> None:
 
 
 def test_amenity_synonyms_are_checked() -> None:
+    """Test amenity synonyms are checked."""
     with_gym = make_unit("un_gym", amenities=["wifi", "gym"])
     without_gym = make_unit("un_no_gym", amenities=["wifi"])
     with_lift = make_unit("un_lift", amenities=["lift"])
@@ -154,6 +167,7 @@ def test_amenity_synonyms_are_checked() -> None:
 
 
 def test_unknown_roommates_are_dropped() -> None:
+    """Test unknown roommates are dropped."""
     profile, units, roommates = _context()
     bundles, _ = validate_bundles(
         profile, units, roommates, [_raw(roommate_ids=["stu_ghost"])]
@@ -162,6 +176,7 @@ def test_unknown_roommates_are_dropped() -> None:
 
 
 def test_self_is_never_a_roommate() -> None:
+    """Test self is never a roommate."""
     profile, units, roommates = _context()
     bundles, _ = validate_bundles(
         profile, units, roommates, [_raw(roommate_ids=[profile.student_id])]
@@ -170,6 +185,7 @@ def test_self_is_never_a_roommate() -> None:
 
 
 def test_max_three_bundles() -> None:
+    """Test max three bundles."""
     profile, units, roommates = _context()
     raws = [_raw(unit_id) for unit_id in ["un_close", "un_cheap", "un_far", "un_male"]]
     bundles, _ = validate_bundles(profile, units, roommates, raws, max_bundles=3)
@@ -177,6 +193,7 @@ def test_max_three_bundles() -> None:
 
 
 def test_fallback_bundles_pass_validation_unchanged() -> None:
+    """Test fallback bundles pass validation unchanged."""
     profile, units, roommates = _context()
     raw = fallback_bundles(profile, units, roommates, 3)
     validated, warnings = validate_bundles(profile, units, roommates, raw, 3)
@@ -185,6 +202,7 @@ def test_fallback_bundles_pass_validation_unchanged() -> None:
 
 
 def test_contains_contact_catches_phone_and_email() -> None:
+    """Test contains contact catches phone and email."""
     assert contains_contact("WhatsApp me at +60 12-345 6789")
     assert contains_contact("faizal@example.com")
     assert contains_contact("wa.me/60123")

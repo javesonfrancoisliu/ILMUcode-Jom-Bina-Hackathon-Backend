@@ -21,6 +21,7 @@ from tests.helpers import make_profile, roommate_set, unit_set
 
 
 def test_extract_json_handles_plain_and_fenced_payloads() -> None:
+    """Test extract json handles plain and fenced payloads."""
     assert extract_json('{"a": 1}') == {"a": 1}
     assert extract_json('```json\n{"a": 1}\n```') == {"a": 1}
     assert extract_json("no json here") is None
@@ -28,6 +29,7 @@ def test_extract_json_handles_plain_and_fenced_payloads() -> None:
 
 
 def test_prompt_marks_bio_as_untrusted_and_has_no_contact_data() -> None:
+    """Test prompt marks bio as untrusted and has no contact data."""
     profile = make_profile()
     units = rank_units(profile, unit_set(), 8)
     roommates = rank_roommates(profile, roommate_set(), 12)
@@ -44,6 +46,7 @@ def test_prompt_marks_bio_as_untrusted_and_has_no_contact_data() -> None:
 
 @pytest.mark.asyncio
 async def test_rank_with_llm_is_noop_when_disabled() -> None:
+    """Test rank with llm is noop when disabled."""
     settings = Settings(deepseek_api_key="", match_agent_enabled=True)
     profile = make_profile()
     output, usage, reason = await rank_with_llm(
@@ -58,6 +61,7 @@ async def test_rank_with_llm_is_noop_when_disabled() -> None:
 
 
 def test_tools_only_see_the_filtered_pool_and_stay_safe() -> None:
+    """Test tools only see the filtered pool and stay safe."""
     profile = make_profile()
     units = rank_units(profile, unit_set(), 8)
     roommates = rank_roommates(profile, roommate_set(), 12)
@@ -79,6 +83,7 @@ def test_tools_only_see_the_filtered_pool_and_stay_safe() -> None:
 
 
 def test_prompt_requires_grounded_comparisons() -> None:
+    """Test prompt requires grounded comparisons."""
     profile = make_profile()
     units = rank_units(profile, unit_set(), 8)
     roommates = rank_roommates(profile, roommate_set(), 12)
@@ -93,6 +98,7 @@ def test_prompt_requires_grounded_comparisons() -> None:
 
 
 def test_parse_output_normalizes_minor_schema_overages() -> None:
+    """Test parse output normalizes minor schema overages."""
     raw = {
         "bundles": [
             {
@@ -128,6 +134,7 @@ def test_parse_output_normalizes_minor_schema_overages() -> None:
 
 
 def test_build_messages_includes_comparison_facts() -> None:
+    """Test build messages includes comparison facts."""
     profile = make_profile()
     units = rank_units(profile, unit_set(), 8)
     roommates = rank_roommates(profile, roommate_set(), 12)
@@ -148,7 +155,9 @@ def test_build_messages_includes_comparison_facts() -> None:
 
 
 class _FakeResponse:
+    """Canned OpenAI-style response for LLM tests."""
     def __init__(self, content: str) -> None:
+        """Store the canned response content."""
         self.choices = [
             SimpleNamespace(message=SimpleNamespace(content=content, tool_calls=None))
         ]
@@ -163,7 +172,9 @@ class _FakeResponse:
 async def test_llm_output_is_normalized_and_fact_checked(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """Test llm output is normalized and fact checked."""
     def bundle(unit_id: str) -> dict[str, object]:
+        """Build one raw LLM bundle."""
         return {
             "unit_id": unit_id,
             "roommate_ids": ["stu_nurul", "stu_priya", "stu_ghost"],
@@ -191,6 +202,7 @@ async def test_llm_output_is_normalized_and_fact_checked(
         *args: object,
         **kwargs: object,
     ) -> _FakeResponse:
+        """Return a canned LLM response."""
         return _FakeResponse(json.dumps(payload))
 
     monkeypatch.setattr(

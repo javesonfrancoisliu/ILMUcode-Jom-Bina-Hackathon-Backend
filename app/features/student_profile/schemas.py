@@ -1,3 +1,5 @@
+"""Request and response shapes for the student profile."""
+
 from datetime import date, datetime
 from typing import Any, Self
 
@@ -5,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class StudentProfileOut(BaseModel):
+    """Student profile returned by the API."""
     model_config = ConfigDict(from_attributes=True)
 
     user_id: str
@@ -21,6 +24,7 @@ class StudentProfileOut(BaseModel):
 
 
 class StudentProfileUpdate(BaseModel):
+    """Partial update payload for the student profile."""
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     university: str | None = Field(default=None, max_length=120)
@@ -35,6 +39,7 @@ class StudentProfileUpdate(BaseModel):
 
     @model_validator(mode="after")
     def check_budget_range(self) -> Self:
+        """Validate that the budget minimum does not exceed the maximum."""
         if (
             self.budget_min is not None
             and self.budget_max is not None
@@ -45,6 +50,7 @@ class StudentProfileUpdate(BaseModel):
 
 
 class StudentVisibilityUpdate(BaseModel):
+    """Payload for toggling whether the student is matchable."""
     matchable: bool
 
 

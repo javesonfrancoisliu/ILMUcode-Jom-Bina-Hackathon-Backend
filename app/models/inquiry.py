@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from datetime import date, datetime
-from typing import Any
 
 from sqlalchemy import (
     CheckConstraint,
@@ -23,6 +22,7 @@ from app.models.base import Base, new_id, utcnow
 
 
 class Inquiry(Base):
+    """A student's question about a published unit."""
     __tablename__ = "inquiries"
     __table_args__ = (
         CheckConstraint(
@@ -65,6 +65,7 @@ class Inquiry(Base):
 
 
 class Quote(Base):
+    """An agent's quote answering an inquiry."""
     __tablename__ = "quotes"
     __table_args__ = (
         CheckConstraint(

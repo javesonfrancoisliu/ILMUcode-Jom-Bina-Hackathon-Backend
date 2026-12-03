@@ -22,10 +22,12 @@ depends_on = None
 
 
 def upgrade() -> None:
+    """Add the internal match-run diagnostics column."""
     op.execute("ALTER TABLE match_runs ADD COLUMN IF NOT EXISTS diagnostics JSONB")
     op.execute("UPDATE match_runs SET diagnostics = '{}'::jsonb WHERE diagnostics IS NULL")
     op.execute("ALTER TABLE match_runs ALTER COLUMN diagnostics SET NOT NULL")
 
 
 def downgrade() -> None:
+    """Drop the diagnostics column."""
     op.execute("ALTER TABLE match_runs DROP COLUMN IF EXISTS diagnostics")

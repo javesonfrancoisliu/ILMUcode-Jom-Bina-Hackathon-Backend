@@ -27,11 +27,13 @@ from tests.test_p2_contacts import (
 
 
 def _auth(private_key: object, sub: str) -> dict[str, str]:
+    """Build a bearer header for a test token."""
     token = _sign_token(private_key, sub=sub)  # type: ignore[arg-type]
     return {"Authorization": f"Bearer {token}"}
 
 
 def _app_settings(database_url: str) -> Settings:
+    """Build app settings for tests."""
     return Settings(
         database_url=database_url,
         clerk_jwks_url="https://clerk.test/.well-known/jwks.json",
@@ -41,6 +43,7 @@ def _app_settings(database_url: str) -> Settings:
 
 
 async def _seed_demo(base_url: str) -> None:
+    """Reset and seed the demo dataset for a test."""
     engine, session_maker = create_engine_and_sessionmaker(base_url)
     try:
         async with session_maker() as session, session.begin():
@@ -67,6 +70,7 @@ async def _seed_demo(base_url: str) -> None:
 async def test_match_http_flow_skips_incomplete_roommates(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """Test match http flow skips incomplete roommates."""
     clear_jwks_cache()
     base_url = Settings().database_url
     await _postgres_or_skip(base_url)
@@ -169,6 +173,7 @@ async def test_match_http_flow_skips_incomplete_roommates(
 async def test_match_without_roommates_returns_unit_only_bundles(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """Test match without roommates returns unit only bundles."""
     clear_jwks_cache()
     base_url = Settings().database_url
     await _postgres_or_skip(base_url)
@@ -218,6 +223,7 @@ async def test_match_without_roommates_returns_unit_only_bundles(
 async def test_match_without_profile_returns_needs_input(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """Test match without profile returns needs input."""
     clear_jwks_cache()
     base_url = Settings().database_url
     await _postgres_or_skip(base_url)

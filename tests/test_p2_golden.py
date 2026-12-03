@@ -23,6 +23,7 @@ from tests.helpers import make_profile, roommate_set, unit_set
 
 @dataclass(frozen=True)
 class GoldenCase:
+    """One hand-written evaluation case."""
     name: str
     profile_kwargs: dict[str, object]
     prefs: Prefs
@@ -30,6 +31,7 @@ class GoldenCase:
 
 
 def _prefs(**overrides: object) -> Prefs:
+    """Parse stored JSON preferences into the typed Prefs model."""
     base = dict(
         amenities=["wifi", "aircon", "parking", "washer"],
         sleep="early",
@@ -122,6 +124,7 @@ def _check_bundle(
     unit_ids: set[str],
     roommate_ids: set[str],
 ) -> None:
+    """Assert the shape and safety of one generated bundle."""
     unit_id = bundle["unit_id"]
     assert isinstance(unit_id, str)
     assert unit_id in unit_ids
@@ -159,6 +162,7 @@ def _check_bundle(
 
 
 def test_golden_set_passes_all_cases() -> None:
+    """Test golden set passes all cases."""
     units = unit_set()
     roommates = roommate_set()
     passed = 0

@@ -1,3 +1,5 @@
+"""HTTP routes for the authenticated agent's profile."""
+
 from typing import Annotated
 
 from fastapi import APIRouter, Depends
@@ -19,6 +21,7 @@ async def get_my_agent_profile(
     agent: Annotated[User, Depends(require_role("agent"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> AgentProfileOut:
+    """Return my agent profile."""
     profile = await get_or_create_agent_profile(db, agent)
     return AgentProfileOut.model_validate(profile)
 
@@ -30,5 +33,6 @@ async def update_my_agent_profile(
     agent: Annotated[User, Depends(require_role("agent"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> AgentProfileOut:
+    """Update my agent profile."""
     profile = await update_agent_profile(db, agent, payload)
     return AgentProfileOut.model_validate(profile)

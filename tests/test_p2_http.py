@@ -8,6 +8,7 @@ from app.models import AgentProfile, ContactRequest, User
 
 
 def test_p2_routes_are_registered() -> None:
+    """Test p2 routes are registered."""
     paths = set(app.openapi()["paths"])
     assert "/api/v1/matches/run" in paths
     assert "/api/v1/matches/runs/{run_id}" in paths
@@ -25,6 +26,7 @@ def test_p2_routes_are_registered() -> None:
 
 
 def test_contact_card_only_returns_opted_in_channels() -> None:
+    """Test contact card only returns opted in channels."""
     agent = AgentProfile(
         user_id="usr_agent",
         display_name="Faizal",

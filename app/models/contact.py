@@ -11,6 +11,7 @@ from app.models.base import Base, new_id, utcnow
 
 
 class ContactRequest(Base):
+    """A student's request to reveal an agent's contact details."""
     __tablename__ = "contact_requests"
     __table_args__ = (
         CheckConstraint(

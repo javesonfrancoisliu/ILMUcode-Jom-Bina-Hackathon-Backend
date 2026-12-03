@@ -1,3 +1,5 @@
+"""Ownership checks and persistence helpers for match runs."""
+
 from datetime import timedelta
 from typing import cast
 
@@ -13,6 +15,7 @@ REUSE_COMPLETE_RUN_FOR = timedelta(hours=24)
 
 
 async def find_reusable_run(db: AsyncSession, student_id: str) -> MatchRun | None:
+    """Return a recent reusable run for this student, if any."""
     in_flight = await db.scalar(
         select(MatchRun)
         .where(
@@ -40,6 +43,7 @@ async def find_reusable_run(db: AsyncSession, student_id: str) -> MatchRun | Non
 
 
 async def create_queued_run(db: AsyncSession, student_id: str) -> MatchRun:
+    """Insert a queued run for the background worker."""
     run = MatchRun(
         student_id=student_id,
         status="queued",
@@ -54,6 +58,7 @@ async def create_queued_run(db: AsyncSession, student_id: str) -> MatchRun:
 async def get_run_for_student(
     db: AsyncSession, run_id: str, student_id: str
 ) -> MatchRun | None:
+    """Return a run only when it belongs to the student."""
     run: MatchRun | None = await db.scalar(
         select(MatchRun).where(
             MatchRun.id == run_id,
@@ -64,6 +69,7 @@ async def get_run_for_student(
 
 
 async def get_bundles_for_run(db: AsyncSession, run_id: str) -> list[MatchBundle]:
+    """Load the ordered bundles for a run."""
     result = await db.scalars(
         select(MatchBundle)
         .where(MatchBundle.run_id == run_id)
@@ -75,6 +81,7 @@ async def get_bundles_for_run(db: AsyncSession, run_id: str) -> list[MatchBundle
 async def get_bundle_for_student(
     db: AsyncSession, bundle_id: str, student_id: str
 ) -> MatchBundle | None:
+    """Return a bundle only when its run belongs to the student."""
     bundle: MatchBundle | None = await db.scalar(
         select(MatchBundle)
         .join(MatchRun, MatchRun.id == MatchBundle.run_id)
@@ -89,6 +96,7 @@ async def get_bundle_for_student(
 async def missing_info_for_run(
     db: AsyncSession, run: MatchRun, student_id: str
 ) -> list[str]:
+    """Compute onboarding or relaxation hints at poll time."""
     if run.status == "needs_input":
         profile = await db.scalar(
             select(StudentProfile).where(StudentProfile.user_id == student_id)
@@ -100,6 +108,7 @@ async def missing_info_for_run(
 
 
 def to_bundle_result(row: MatchBundle) -> BundleResult:
+    """Convert a persisted bundle row into the API result."""
     return BundleResult(
         bundle_id=row.id,
         unit_id=row.unit_id,

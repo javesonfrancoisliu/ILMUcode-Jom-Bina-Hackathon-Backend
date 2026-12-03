@@ -1,3 +1,5 @@
+"""Contact reveal, cooldown/cap enforcement and inbox queries."""
+
 import base64
 import binascii
 import json
@@ -30,6 +32,7 @@ DAILY_CONTACT_LIMIT = 10
 
 
 def _encode_cursor(created_at: datetime, item_id: str) -> str:
+    """Encode a created-at/id pagination cursor."""
     payload = json.dumps(
         {"created_at": created_at.astimezone(UTC).isoformat(), "id": item_id},
         separators=(",", ":"),
@@ -38,6 +41,7 @@ def _encode_cursor(created_at: datetime, item_id: str) -> str:
 
 
 def _decode_cursor(cursor: str) -> tuple[datetime, str]:
+    """Decode and validate a pagination cursor."""
     try:
         raw = base64.b64decode(cursor.encode("ascii"), altchars=b"-_", validate=True)
         data = json.loads(raw.decode("utf-8"))
@@ -65,6 +69,7 @@ def _decode_cursor(cursor: str) -> tuple[datetime, str]:
 
 
 def _card(agent: AgentProfile, agent_user: User, request: ContactRequest) -> ContactCard:
+    """Build the safe contact card from agent and profile data."""
     return ContactCard(
         request_id=request.id,
         agent_name=agent.display_name or agent.agency_name,
@@ -87,6 +92,7 @@ async def request_contact(
     enabled: bool,
     settings: Settings | None = None,
 ) -> ContactCard:
+    """Create a contact request and return the reveal card."""
     if not enabled:
         raise AppError(
             status_code=403,
@@ -182,6 +188,7 @@ async def get_contact_card(
     request_id: str,
     student_id: str,
 ) -> ContactCard:
+    """Return a contact card for its owning student."""
     row = (
         await db.execute(
             select(ContactRequest, AgentProfile, User)
@@ -209,6 +216,7 @@ def _inbox_item(
     student: User,
     profile: StudentProfile | None,
 ) -> ContactRequestOut:
+    """Build the agent-side inbox item from a request row."""
     return ContactRequestOut(
         request_id=request.id,
         status=cast(ContactStatus, request.status),
@@ -232,6 +240,7 @@ async def list_agent_contact_requests(
     limit: int,
     cursor: str | None,
 ) -> CursorPage[ContactRequestOut]:
+    """List the agent's contact inbox with cursor pagination."""
     stmt = (
         select(ContactRequest, Unit, User, StudentProfile)
         .join(Unit, ContactRequest.unit_id == Unit.id)
@@ -277,6 +286,7 @@ async def update_contact_request_status(
     request_id: str,
     status: ContactStatus,
 ) -> ContactStatusOut:
+    """Apply a valid contact-status transition."""
     request = await db.scalar(
         select(ContactRequest).where(
             ContactRequest.id == request_id,

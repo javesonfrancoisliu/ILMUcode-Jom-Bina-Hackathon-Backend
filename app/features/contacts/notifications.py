@@ -1,3 +1,5 @@
+"""Best-effort email notification for new contact requests."""
+
 import httpx
 import structlog
 
@@ -19,6 +21,7 @@ async def notify_new_contact_request(
     unit: Unit,
     request: ContactRequest,
 ) -> None:
+    """Email the agent about a new contact request, best-effort."""
     if not settings.resend_api_key.strip():
         return
 

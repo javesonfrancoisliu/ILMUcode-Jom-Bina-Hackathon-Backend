@@ -19,6 +19,7 @@ from tests.test_p2_contacts import (
 
 
 def _auth(private_key: object, sub: str) -> dict[str, str]:
+    """Build a bearer header for a test token."""
     token = _sign_token(private_key, sub=sub)  # type: ignore[arg-type]
     return {"Authorization": f"Bearer {token}"}
 
@@ -26,6 +27,7 @@ def _auth(private_key: object, sub: str) -> dict[str, str]:
 async def test_student_profile_update_and_visibility(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """Test student profile update and visibility."""
     clear_jwks_cache()
     base_url = Settings().database_url
     await _postgres_or_skip(base_url)
@@ -102,6 +104,7 @@ async def test_student_profile_update_and_visibility(
 
 
 async def test_inquiry_quote_and_credit_flow(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Test inquiry quote and credit flow."""
     clear_jwks_cache()
     base_url = Settings().database_url
     await _postgres_or_skip(base_url)

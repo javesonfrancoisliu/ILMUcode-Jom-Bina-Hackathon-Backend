@@ -88,12 +88,14 @@ TOOL_SPECS: list[dict[str, Any]] = [
 
 
 class MatchTools:
+    """Tools the LLM may call, scoped to this run's candidates."""
     def __init__(
         self,
         profile: StudentProfileView,
         units: list[UnitCandidate],
         roommates: list[RoommateCandidate],
     ) -> None:
+        """Store the profile and candidate sets for tool calls."""
         self.profile = profile
         self.units = units
         self.roommates = roommates
@@ -107,6 +109,7 @@ class MatchTools:
         gender_policy: str | None = None,
         limit: int = 5,
     ) -> dict[str, Any]:
+        """Search the run's candidate units with simple filters."""
         limit = max(1, min(limit, 8))
         wanted = {normalize_amenity(a) for a in (amenities or []) if a.strip()}
         rows = []
@@ -131,6 +134,7 @@ class MatchTools:
         smoking: bool | None = None,
         limit: int = 5,
     ) -> dict[str, Any]:
+        """Search the run's candidate roommates with simple filters."""
         limit = max(1, min(limit, 10))
         rows = []
         for roommate in self.roommates:
@@ -145,12 +149,14 @@ class MatchTools:
         return {"count": len(ranked), "roommates": [r.public() for r in ranked]}
 
     def get_unit(self, unit_id: str) -> dict[str, Any]:
+        """Return one candidate unit by id."""
         unit = self._by_unit.get(unit_id)
         if unit is None:
             return {"error": "unknown unit_id"}
         return {"unit": unit.public()}
 
     def run(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        """Dispatch a tool call by name."""
         if name == "search_units":
             return self.search_units(**arguments)
         if name == "search_roommates":

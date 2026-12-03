@@ -17,6 +17,7 @@ async def _raise_timeout(
     *args: object,
     **kwargs: object,
 ) -> None:
+    """Raise a timeout instead of calling the model."""
     raise TimeoutError
 
 
@@ -24,6 +25,7 @@ async def _raise_timeout(
 async def test_rank_with_llm_timeout_returns_failure_reason(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """Test rank with llm timeout returns failure reason."""
     monkeypatch.setattr(
         "app.services.matching.agent.DeepSeekClient.complete",
         _raise_timeout,
@@ -60,6 +62,7 @@ async def test_rank_with_llm_timeout_returns_failure_reason(
     ],
 )
 async def test_p2_routes_require_authentication(method: str, path: str) -> None:
+    """Test p2 routes require authentication."""
     async with AsyncClient(
         transport=ASGITransport(app=app),
         base_url="http://test",
@@ -71,6 +74,7 @@ async def test_p2_routes_require_authentication(method: str, path: str) -> None:
 
 
 def test_quote_schema_rejects_non_positive_rent() -> None:
+    """Test quote schema rejects non positive rent."""
     from pydantic import ValidationError
 
     from app.features.inquiries.schemas import QuoteCreate

@@ -1,3 +1,5 @@
+"""Shared settings, database, error, logging and model exports."""
+
 from app.shared.config import Settings, get_app_settings, get_settings
 from app.shared.db import create_engine_and_sessionmaker, get_db
 from app.shared.errors import (

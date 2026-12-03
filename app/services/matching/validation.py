@@ -62,6 +62,7 @@ AMENITY_WORDS: dict[str, str] = {
 
 
 def _contains_phrase(text: str, phrase: str) -> bool:
+    """Return whether a whole phrase appears in the text."""
     pattern = rf"(?<![a-z0-9]){re.escape(phrase)}(?![a-z0-9])"
     return re.search(pattern, text) is not None
 
@@ -84,10 +85,12 @@ DISTANCE_SUPERLATIVES: dict[str, str] = {
 
 
 def contains_contact(text: str) -> bool:
+    """Return whether text contains a phone, email or chat link."""
     return any(pattern.search(text) for pattern in CONTACT_PATTERNS)
 
 
 def _is_negated(text: str, phrase: str) -> bool:
+    """Return whether a phrase is preceded by a negation."""
     index = text.find(phrase)
     if index == -1:
         return False
@@ -136,6 +139,7 @@ def claims_false_comparison(
 
 
 def claims_missing_amenity(text: str, unit: UnitCandidate) -> bool:
+    """Return whether text claims an amenity the unit lacks."""
     lowered = text.lower()
     have = {a.strip().lower() for a in unit.amenities}
     for word, canonical in AMENITY_WORDS.items():
@@ -145,6 +149,7 @@ def claims_missing_amenity(text: str, unit: UnitCandidate) -> bool:
 
 
 def _clean_list(items: list[str], limit: int) -> list[str]:
+    """Normalize, filter and cap a list of short strings."""
     out: list[str] = []
     for item in items:
         text = " ".join(str(item).split()).strip()

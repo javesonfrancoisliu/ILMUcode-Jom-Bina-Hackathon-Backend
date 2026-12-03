@@ -1,3 +1,5 @@
+"""Request and response shapes for contact requests."""
+
 from datetime import datetime
 from typing import Literal
 
@@ -8,10 +10,12 @@ ContactActionStatus = Literal["contacted", "closed"]
 
 
 class ContactRequestCreate(BaseModel):
+    """Payload for requesting an agent's contact details."""
     share_phone: bool = False
 
 
 class ContactCard(BaseModel):
+    """Revealed contact details returned to the student."""
     request_id: str
     agent_name: str | None = None
     agency: str | None = None
@@ -24,6 +28,7 @@ class ContactCard(BaseModel):
 
 
 class ContactRequestOut(BaseModel):
+    """Contact inbox item shown to the agent."""
     request_id: str
     status: ContactStatus
     unit_id: str
@@ -39,10 +44,12 @@ class ContactRequestOut(BaseModel):
 
 
 class ContactStatusUpdate(BaseModel):
+    """Payload for moving a contact request through its statuses."""
     status: ContactActionStatus
 
 
 class ContactStatusOut(BaseModel):
+    """Contact request returned after a status update."""
     request_id: str
     status: ContactStatus
     contacted_at: datetime | None = None

@@ -1,3 +1,5 @@
+"""FastAPI application factory, middleware and router wiring."""
+
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 
@@ -30,11 +32,13 @@ def _register_origin_allowlist_middleware(
     app: FastAPI,
     allowed_origins: set[str],
 ) -> None:
+    """Install the origin allowlist middleware."""
     @app.middleware("http")
     async def origin_allowlist_middleware(
         request: Request,
         call_next: Callable[[Request], Awaitable[Response]],
     ) -> Response:
+        """Reject browser requests from non-allowlisted origins."""
         origin = request.headers.get("origin")
         if origin is not None and origin not in allowed_origins:
             return error_response(
@@ -48,11 +52,13 @@ def _register_origin_allowlist_middleware(
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
+    """Build and wire the FastAPI application."""
     resolved = settings or get_settings()
     configure_logging()
 
     @asynccontextmanager
     async def lifespan(application: FastAPI) -> AsyncIterator[None]:
+        """Manage the async database engine for the app lifetime."""
         engine, session_maker = create_engine_and_sessionmaker(resolved.database_url)
         application.state.engine = engine
         application.state.session_maker = session_maker

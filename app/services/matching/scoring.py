@@ -72,19 +72,23 @@ ROOM_TYPE_COMPAT: dict[str, dict[str, int]] = {
 
 
 def _clamp(value: float) -> int:
+    """Clamp a score to the 0-100 range."""
     return max(0, min(100, round(value)))
 
 
 def normalize_amenity(value: str) -> str:
+    """Normalize an amenity name to its canonical form."""
     key = " ".join(value.strip().lower().split())
     return AMENITY_ALIASES.get(key, key)
 
 
 def _norm(value: str | None) -> str:
+    """Normalize a value for case-insensitive comparison."""
     return (value or "").strip().lower()
 
 
 def haversine_km(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
+    """Return the great-circle distance between two coordinates."""
     radius = 6371.0
     dlat = math.radians(lat2 - lat1)
     dlng = math.radians(lng2 - lng1)
@@ -96,10 +100,12 @@ def haversine_km(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
 
 
 def campus_coords(university: str) -> tuple[float, float] | None:
+    """Return the campus centroid for a university, if known."""
     return UNIVERSITY_COORDS.get(_norm(university))
 
 
 def commute_km(profile: StudentProfileView, unit: UnitCandidate) -> float | None:
+    """Return the distance from campus to a unit, if both are known."""
     coords = campus_coords(profile.university)
     if coords is None or unit.lat is None or unit.lng is None:
         return None
@@ -107,6 +113,7 @@ def commute_km(profile: StudentProfileView, unit: UnitCandidate) -> float | None
 
 
 def commute_minutes(profile: StudentProfileView, unit: UnitCandidate) -> int | None:
+    """Estimate door-to-door commute minutes for a unit."""
     km = commute_km(profile, unit)
     if km is None:
         return None
@@ -120,6 +127,7 @@ def commute_minutes(profile: StudentProfileView, unit: UnitCandidate) -> int | N
 
 
 def budget_score(profile: StudentProfileView, unit: UnitCandidate) -> int:
+    """Score how comfortably a unit fits the student's budget."""
     if profile.budget_max_sen <= 0 or unit.rent_sen > profile.budget_max_sen:
         return 0
     used = unit.rent_sen / profile.budget_max_sen
@@ -128,6 +136,7 @@ def budget_score(profile: StudentProfileView, unit: UnitCandidate) -> int:
 
 
 def commute_score(profile: StudentProfileView, unit: UnitCandidate) -> int:
+    """Score a unit by its distance from campus."""
     km = commute_km(profile, unit)
     if km is None:
         return 65
@@ -145,6 +154,7 @@ def commute_score(profile: StudentProfileView, unit: UnitCandidate) -> int:
 
 
 def amenities_score(profile: StudentProfileView, unit: UnitCandidate) -> int:
+    """Score the share of preferred amenities a unit provides."""
     wanted = {normalize_amenity(a) for a in profile.prefs.amenities if a.strip()}
     if not wanted:
         return 70
@@ -153,6 +163,7 @@ def amenities_score(profile: StudentProfileView, unit: UnitCandidate) -> int:
 
 
 def room_type_score(profile: StudentProfileView, unit: UnitCandidate) -> int:
+    """Score how well a unit's room type matches the preference."""
     wanted = _norm(profile.prefs.room_type)
     actual = _norm(unit.room_type)
     if not wanted or not actual:
@@ -163,6 +174,7 @@ def room_type_score(profile: StudentProfileView, unit: UnitCandidate) -> int:
 
 
 def lease_score(profile: StudentProfileView, unit: UnitCandidate) -> int:
+    """Score the unit's minimum lease against the student's lease."""
     score = 100.0
     if unit.min_lease_months > profile.lease_months:
         score -= min(70, (unit.min_lease_months - profile.lease_months) * 25)
@@ -173,6 +185,7 @@ def lease_score(profile: StudentProfileView, unit: UnitCandidate) -> int:
 
 
 def trust_score(unit: UnitCandidate) -> int:
+    """Score listing trust from verification and photo count."""
     score = 40
     if unit.property_verified:
         score += 20
@@ -189,6 +202,7 @@ def trust_score(unit: UnitCandidate) -> int:
 
 
 def unit_passes_filters(profile: StudentProfileView, unit: UnitCandidate) -> bool:
+    """Return whether a unit satisfies the hard constraints."""
     if unit.rent_sen > profile.budget_max_sen:
         return False
     if unit.min_lease_months > profile.lease_months:
@@ -202,6 +216,7 @@ def unit_passes_filters(profile: StudentProfileView, unit: UnitCandidate) -> boo
 def roommate_passes_filters(
     profile: StudentProfileView, roommate: RoommateCandidate
 ) -> bool:
+    """Return whether a roommate satisfies the hard constraints."""
     if roommate.student_id == profile.student_id:
         return False
     if _norm(roommate.university) != _norm(profile.university):
@@ -219,6 +234,7 @@ def roommate_passes_filters(
 
 
 def unit_fit(profile: StudentProfileView, unit: UnitCandidate) -> tuple[int, dict[str, int]]:
+    """Compute the weighted unit-fit score and its breakdown."""
     breakdown = {
         "budget": budget_score(profile, unit),
         "commute": commute_score(profile, unit),
@@ -232,6 +248,7 @@ def unit_fit(profile: StudentProfileView, unit: UnitCandidate) -> tuple[int, dic
 
 
 def _budget_overlap(profile: StudentProfileView, roommate: RoommateCandidate) -> float:
+    """Return the overlap between student and roommate budget ranges."""
     lo = max(profile.budget_min_sen, roommate.budget_min_sen)
     hi = min(profile.budget_max_sen, roommate.budget_max_sen)
     if hi <= lo:
@@ -243,6 +260,7 @@ def _budget_overlap(profile: StudentProfileView, roommate: RoommateCandidate) ->
 
 
 def _move_in_score(a: date, b: date) -> int:
+    """Score how close two move-in dates are."""
     days = abs((a - b).days)
     if days == 0:
         return 100
@@ -260,6 +278,7 @@ def _move_in_score(a: date, b: date) -> int:
 
 
 def _lease_match_score(a: int, b: int) -> int:
+    """Score how close two lease lengths are."""
     diff = abs(a - b)
     if diff == 0:
         return 100
@@ -275,6 +294,7 @@ def _lease_match_score(a: int, b: int) -> int:
 
 
 def _lifestyle_score(a: Prefs, b: Prefs) -> int:
+    """Score shared lifestyle preferences between two students."""
     checks: list[float] = []
     if a.sleep and b.sleep:
         checks.append(1.0 if _norm(a.sleep) == _norm(b.sleep) else 0.0)
@@ -296,6 +316,7 @@ def _lifestyle_score(a: Prefs, b: Prefs) -> int:
 def roommate_fit(
     profile: StudentProfileView, roommate: RoommateCandidate
 ) -> tuple[int, dict[str, int]]:
+    """Compute the weighted roommate-fit score and its breakdown."""
     breakdown = {
         "university": 100 if _norm(roommate.university) == _norm(profile.university) else 35,
         "budget": _clamp(_budget_overlap(profile, roommate) * 100),
@@ -310,6 +331,7 @@ def roommate_fit(
 
 
 def band_for(score: int) -> Band:
+    """Map a score to strong, good or stretch."""
     if score >= 80:
         return "strong"
     if score >= 65:
@@ -325,6 +347,7 @@ def band_for(score: int) -> Band:
 def rank_units(
     profile: StudentProfileView, units: list[UnitCandidate], limit: int
 ) -> list[UnitCandidate]:
+    """Filter and rank candidate units for a student."""
     eligible = [u for u in units if unit_passes_filters(profile, u)]
     eligible.sort(key=lambda u: (-unit_fit(profile, u)[0], u.rent_sen))
     return eligible[:limit]
@@ -333,6 +356,7 @@ def rank_units(
 def rank_roommates(
     profile: StudentProfileView, roommates: list[RoommateCandidate], limit: int
 ) -> list[RoommateCandidate]:
+    """Filter and rank candidate roommates for a student."""
     eligible = [r for r in roommates if roommate_passes_filters(profile, r)]
     eligible.sort(key=lambda r: (-roommate_fit(profile, r)[0], r.student_id))
     return eligible[:limit]
@@ -344,6 +368,7 @@ def _pick_roommates(
     roommates: list[RoommateCandidate],
     limit: int = 2,
 ) -> list[tuple[RoommateCandidate, int]]:
+    """Choose up to two compatible roommates for a unit."""
     picked: list[tuple[RoommateCandidate, int]] = []
     for roommate in roommates:
         if len(picked) >= limit:
@@ -365,6 +390,7 @@ def _deterministic_why(
     unit: UnitCandidate,
     roommates: list[tuple[RoommateCandidate, int]],
 ) -> str:
+    """Build a factual fallback explanation for a bundle."""
     parts: list[str] = [f"RM{unit.rent_sen // 100:,} in {unit.area}"]
     minutes = commute_minutes(profile, unit)
     if minutes is not None:
@@ -382,6 +408,7 @@ def _deterministic_why(
 def _deterministic_tradeoffs(
     profile: StudentProfileView, unit: UnitCandidate
 ) -> list[str]:
+    """Build fallback tradeoffs for a unit."""
     out: list[str] = []
     if unit.rent_sen >= profile.budget_max_sen * 0.9:
         out.append("Rent is close to your budget ceiling")
@@ -406,6 +433,7 @@ def _deterministic_tradeoffs(
 
 
 def _deterministic_verify(unit: UnitCandidate) -> list[str]:
+    """Build fallback verification steps for a unit."""
     out: list[str] = []
     have = {normalize_amenity(a) for a in unit.amenities}
     if "wifi" not in have:
