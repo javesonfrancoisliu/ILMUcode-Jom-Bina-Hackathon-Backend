@@ -6,8 +6,8 @@ from collections.abc import AsyncIterator
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
-from app.config import get_settings
 from app.models import Base
+from app.shared.config import get_settings
 
 settings = get_settings()
 
@@ -25,6 +25,7 @@ SessionLocal = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSe
 
 
 async def get_session() -> AsyncIterator[AsyncSession]:
+    """Yield a request-scoped database session."""
     async with SessionLocal() as session:
         yield session
 

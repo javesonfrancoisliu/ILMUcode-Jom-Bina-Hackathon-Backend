@@ -8,7 +8,6 @@ Usage:
 from __future__ import annotations
 
 import argparse
-import asyncio
 import json
 import sys
 
@@ -18,6 +17,7 @@ from app.services.matching.service import run_match
 
 
 async def _main(args: argparse.Namespace) -> int:
+    """Run one matching pass and print the JSON result."""
     async with SessionLocal() as session:
         result = await run_match(
             session,
@@ -30,6 +30,7 @@ async def _main(args: argparse.Namespace) -> int:
 
 
 def main() -> None:
+    """Run the script entry point."""
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser(description="Run the RentAja matching agent once.")

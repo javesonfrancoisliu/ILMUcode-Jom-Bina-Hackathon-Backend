@@ -1,12 +1,22 @@
+"""Central model re-exports and shared type aliases."""
+
 from typing import Literal
 
 from app.models import (
     AgentProfile,
     Base,
+    ChatMessage,
+    ChatSession,
+    ContactRequest,
+    CreditEntry,
+    Inquiry,
     MatchBundle,
     MatchRun,
+    Plan,
     Property,
+    Quote,
     StudentProfile,
+    Subscription,
     Unit,
     UnitPhoto,
     User,
@@ -21,11 +31,19 @@ GenderPolicy = Literal["any", "female", "male"]
 __all__ = [
     "AgentProfile",
     "Base",
+    "ChatMessage",
+    "ChatSession",
+    "ContactRequest",
+    "CreditEntry",
     "GenderPolicy",
+    "Inquiry",
     "MatchBundle",
     "MatchRun",
+    "Plan",
     "Property",
+    "Quote",
     "StudentProfile",
+    "Subscription",
     "Unit",
     "UnitPhoto",
     "UnitStatus",

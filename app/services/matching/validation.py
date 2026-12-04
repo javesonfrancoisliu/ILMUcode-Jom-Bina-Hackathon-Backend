@@ -8,20 +8,23 @@ claims an amenity the unit does not have.
 from __future__ import annotations
 
 import re
+from typing import Any
 
-from app.services.matching.scoring import (
-    _deterministic_tradeoffs,
-    _deterministic_verify,
-    _deterministic_why,
-    band_for,
-    roommate_fit,
-    unit_fit,
-)
 from app.services.matching.schemas import (
     LLMBundle,
     RoommateCandidate,
     StudentProfileView,
     UnitCandidate,
+)
+from app.services.matching.scoring import (
+    AMENITY_ALIASES,
+    _deterministic_tradeoffs,
+    _deterministic_verify,
+    _deterministic_why,
+    band_for,
+    commute_km,
+    roommate_fit,
+    unit_fit,
 )
 
 CONTACT_PATTERNS = [
@@ -32,39 +35,121 @@ CONTACT_PATTERNS = [
 
 # Amenity words that may appear in explanations. If the model claims one the
 # unit does not list, we discard its prose instead of risking a false claim.
+CANONICAL_AMENITIES = (
+    "wifi",
+    "parking",
+    "aircon",
+    "washer",
+    "gym",
+    "pool",
+    "security",
+    "furnished",
+    "kitchen",
+    "balcony",
+    "lift",
+)
+
 AMENITY_WORDS: dict[str, str] = {
-    "wifi": "wifi",
-    "wi-fi": "wifi",
-    "parking": "parking",
-    "aircon": "aircon",
-    "air-conditioned": "aircon",
-    "air conditioned": "aircon",
-    "washer": "washer",
-    "washing machine": "washer",
-    "gym": "gym",
-    "pool": "pool",
-    "security": "security",
-    "furnished": "furnished",
-    "kitchen": "kitchen",
-    "balcony": "balcony",
-    "lift": "lift",
+    **AMENITY_ALIASES,
+    **{name: name for name in CANONICAL_AMENITIES},
+    "fitness center": "gym",
+    "fitness centre": "gym",
+    "elevator": "lift",
+    "guard": "security",
+    "gated": "security",
+    "fully furnished": "furnished",
+}
+
+
+def _contains_phrase(text: str, phrase: str) -> bool:
+    """Return whether a whole phrase appears in the text."""
+    pattern = rf"(?<![a-z0-9]){re.escape(phrase)}(?![a-z0-9])"
+    return re.search(pattern, text) is not None
+
+
+PRICE_SUPERLATIVES: dict[str, str] = {
+    "cheapest": "min",
+    "least expensive": "min",
+    "lowest rent": "min",
+    "most affordable": "min",
+    "priciest": "max",
+    "most expensive": "max",
+    "highest rent": "max",
+}
+
+DISTANCE_SUPERLATIVES: dict[str, str] = {
+    "closest": "min",
+    "nearest": "min",
+    "shortest commute": "min",
 }
 
 
 def contains_contact(text: str) -> bool:
+    """Return whether text contains a phone, email or chat link."""
     return any(pattern.search(text) for pattern in CONTACT_PATTERNS)
 
 
+def _is_negated(text: str, phrase: str) -> bool:
+    """Return whether a phrase is preceded by a negation."""
+    index = text.find(phrase)
+    if index == -1:
+        return False
+    window = text[max(0, index - 18) : index]
+    return any(marker in window for marker in ("not ", "n't ", "never ", "hardly "))
+
+
+def claims_false_comparison(
+    text: str,
+    unit: UnitCandidate,
+    units: list[UnitCandidate],
+    profile: StudentProfileView,
+) -> bool:
+    """Reject a superlative that the candidate facts do not support."""
+    lowered = " ".join(text.lower().split())
+
+    for phrase, direction in PRICE_SUPERLATIVES.items():
+        if phrase not in lowered or _is_negated(lowered, phrase):
+            continue
+        rents = [candidate.rent_sen for candidate in units]
+        if not rents:
+            continue
+        target = min(rents) if direction == "min" else max(rents)
+        if unit.rent_sen != target:
+            return True
+
+    for phrase in DISTANCE_SUPERLATIVES:
+        if phrase not in lowered or _is_negated(lowered, phrase):
+            continue
+        known: dict[str, float] = {}
+        for candidate in units:
+            distance = (
+                candidate.commute_km
+                if candidate.commute_km is not None
+                else commute_km(profile, candidate)
+            )
+            if distance is not None:
+                known[candidate.unit_id] = distance
+        if not known:
+            continue
+        nearest_id = min(known, key=lambda unit_id: known[unit_id])
+        if unit.unit_id != nearest_id:
+            return True
+
+    return False
+
+
 def claims_missing_amenity(text: str, unit: UnitCandidate) -> bool:
+    """Return whether text claims an amenity the unit lacks."""
     lowered = text.lower()
     have = {a.strip().lower() for a in unit.amenities}
     for word, canonical in AMENITY_WORDS.items():
-        if word in lowered and canonical not in have:
+        if _contains_phrase(lowered, word) and canonical not in have:
             return True
     return False
 
 
 def _clean_list(items: list[str], limit: int) -> list[str]:
+    """Normalize, filter and cap a list of short strings."""
     out: list[str] = []
     for item in items:
         text = " ".join(str(item).split()).strip()
@@ -80,13 +165,13 @@ def validate_bundles(
     profile: StudentProfileView,
     units: list[UnitCandidate],
     roommates: list[RoommateCandidate],
-    raw_bundles: list[dict],
+    raw_bundles: list[dict[str, Any]],
     max_bundles: int = 3,
-) -> tuple[list[dict], list[str]]:
+) -> tuple[list[dict[str, Any]], list[str]]:
     """Return (validated bundles, warnings). Unknown ids are dropped, not trusted."""
     unit_map = {u.unit_id: u for u in units}
     roommate_map = {r.student_id: r for r in roommates}
-    validated: list[dict] = []
+    validated: list[dict[str, Any]] = []
     warnings: list[str] = []
     seen_units: set[str] = set()
 
@@ -121,13 +206,21 @@ def validate_bundles(
             score = fit
 
         why = " ".join(bundle.why.split())
-        if contains_contact(why) or claims_missing_amenity(why, unit):
+        if (
+            contains_contact(why)
+            or claims_missing_amenity(why, unit)
+            or claims_false_comparison(why, unit, units, profile)
+        ):
             warnings.append("Replaced an unverified explanation with deterministic copy.")
             why = _deterministic_why(
                 profile, unit, [(r, roommate_fit(profile, r)[0]) for r in selected]
             )
 
-        tradeoffs = _clean_list(bundle.tradeoffs, 4) or _deterministic_tradeoffs(profile, unit)
+        tradeoffs = [
+            item
+            for item in _clean_list(bundle.tradeoffs, 4)
+            if not claims_false_comparison(item, unit, units, profile)
+        ] or _deterministic_tradeoffs(profile, unit)
         verify_next = _clean_list(bundle.verify_next, 4) or _deterministic_verify(unit)
 
         validated.append(

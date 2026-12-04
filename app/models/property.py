@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Any
 
 from sqlalchemy import (
     Boolean,
@@ -23,6 +22,7 @@ from app.models.base import Base, new_id, utcnow
 
 
 class Property(Base):
+    """A property that contains rentable units."""
     __tablename__ = "properties"
 
     id: Mapped[str] = mapped_column(String(48), primary_key=True, default=lambda: new_id("prp"))
@@ -41,6 +41,7 @@ class Property(Base):
 
 
 class Unit(Base):
+    """A rentable room within a property."""
     __tablename__ = "units"
     __table_args__ = (
         CheckConstraint(
@@ -75,6 +76,7 @@ class Unit(Base):
 
 
 class UnitPhoto(Base):
+    """A photo attached to a unit."""
     __tablename__ = "unit_photos"
 
     id: Mapped[str] = mapped_column(String(48), primary_key=True, default=lambda: new_id("pho"))

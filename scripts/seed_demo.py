@@ -6,14 +6,14 @@ Run after Postgres is up:
 
 from __future__ import annotations
 
-import asyncio
+import argparse
 from datetime import date
 from decimal import Decimal
 
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import SessionLocal, init_models
-from app.runtime import run_async
 from app.models import (
     AgentProfile,
     Property,
@@ -23,17 +23,57 @@ from app.models import (
     User,
 )
 from app.models.base import new_id, utcnow
+from app.runtime import run_async
 
 # Password from the docs (auth lands with Clerk; kept for parity).
 DEMO_PASSWORD = "Demo1234!"
 
 
-async def seed() -> None:
+async def _link_existing(
+    session: AsyncSession,
+    *,
+    student_clerk_sub: str | None,
+    agent_clerk_sub: str | None,
+) -> None:
+    """Bind existing demo accounts to real Clerk subjects."""
+    for email, sub in (
+        ("aina@student.demo", student_clerk_sub),
+        ("faizal@agent.demo", agent_clerk_sub),
+    ):
+        if not sub:
+            continue
+        user = await session.scalar(select(User).where(User.email == email))
+        if user is None:
+            continue
+        conflict = await session.scalar(
+            select(User).where(User.clerk_user_id == sub, User.id != user.id)
+        )
+        if conflict is not None:
+            await session.delete(conflict)
+            await session.flush()
+        user.clerk_user_id = sub
+
+
+async def seed(
+    *,
+    student_clerk_sub: str | None = None,
+    agent_clerk_sub: str | None = None,
+) -> None:
+    """Seed the demo dataset if it is not already present."""
     await init_models()
     async with SessionLocal() as session:
         existing = await session.scalar(select(User).where(User.email == "aina@student.demo"))
         if existing is not None:
-            print("Seed already applied (aina@student.demo exists). Nothing to do.")
+            if student_clerk_sub or agent_clerk_sub:
+                await _link_existing(
+                    session,
+                    student_clerk_sub=student_clerk_sub,
+                    agent_clerk_sub=agent_clerk_sub,
+                )
+                await session.commit()
+                print("Seed already applied; linked Clerk subjects.")
+            else:
+                print("Seed already applied (aina@student.demo exists). Nothing to do.")
             return
 
         # --- Agents ---------------------------------------------------------
@@ -42,13 +82,20 @@ async def seed() -> None:
             role="agent",
             email="faizal@agent.demo",
             full_name="Faizal Rahman",
+            clerk_user_id=agent_clerk_sub,
         )
         mei = User(id=new_id("usr"), role="agent", email="mei@agent.demo", full_name="Mei Lin")
         admin = User(
             id=new_id("usr"), role="admin", email="admin@rentaja.demo", full_name="RentAja Admin"
         )
         students = [
-            User(id=new_id("usr"), role="student", email="aina@student.demo", full_name="Aina Zulkifli"),
+            User(
+                id=new_id("usr"),
+                role="student",
+                email="aina@student.demo",
+                full_name="Aina Zulkifli",
+                clerk_user_id=student_clerk_sub,
+            ),
             User(id=new_id("usr"), role="student", email="daniel@student.demo", full_name="Daniel Tan"),
             User(id=new_id("usr"), role="student", email="nurul@student.demo", full_name="Nurul Izzah"),
             User(id=new_id("usr"), role="student", email="weiming@student.demo", full_name="Wei Ming"),
@@ -327,7 +374,34 @@ async def seed() -> None:
     print("  Students: aina@student.demo, daniel@student.demo, nurul@student.demo,")
     print("            weiming@student.demo, priya@student.demo, haziq@student.demo")
     print("  Agents:   faizal@agent.demo, mei@agent.demo")
+    if student_clerk_sub or agent_clerk_sub:
+        print(
+            "  Linked subs: "
+            f"student={student_clerk_sub or '-'} agent={agent_clerk_sub or '-'}"
+        )
+
+
+def main() -> None:
+    """Run the script entry point."""
+    parser = argparse.ArgumentParser(description="Seed the RentAja demo dataset.")
+    parser.add_argument(
+        "--student-clerk-sub",
+        default=None,
+        help="bind aina@student.demo to a real Clerk subject",
+    )
+    parser.add_argument(
+        "--agent-clerk-sub",
+        default=None,
+        help="bind faizal@agent.demo to a real Clerk subject",
+    )
+    args = parser.parse_args()
+    run_async(
+        seed(
+            student_clerk_sub=args.student_clerk_sub,
+            agent_clerk_sub=args.agent_clerk_sub,
+        )
+    )
 
 
 if __name__ == "__main__":
-    run_async(seed())
+    main()

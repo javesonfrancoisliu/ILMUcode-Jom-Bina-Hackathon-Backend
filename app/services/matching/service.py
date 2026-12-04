@@ -9,15 +9,18 @@ from typing import Any
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.config import Settings, get_settings
-from app.models import AgentProfile, MatchBundle, MatchRun, Property, StudentProfile, Unit, UnitPhoto, User
+from app.models import (
+    AgentProfile,
+    MatchBundle,
+    MatchRun,
+    Property,
+    StudentProfile,
+    Unit,
+    UnitPhoto,
+    User,
+)
 from app.models.base import utcnow
 from app.services.matching.agent import rank_with_llm
-from app.services.matching.scoring import (
-    fallback_bundles,
-    rank_roommates,
-    rank_units,
-)
 from app.services.matching.schemas import (
     AgentSummary,
     BundleResult,
@@ -27,7 +30,15 @@ from app.services.matching.schemas import (
     StudentProfileView,
     UnitCandidate,
 )
+from app.services.matching.scoring import (
+    commute_km,
+    commute_minutes,
+    fallback_bundles,
+    rank_roommates,
+    rank_units,
+)
 from app.services.matching.validation import validate_bundles
+from app.shared.config import Settings, get_settings
 
 logger = logging.getLogger(__name__)
 
@@ -52,6 +63,7 @@ RELAXATIONS: dict[str, str] = {
 
 
 def _prefs(raw: dict[str, Any] | None) -> Prefs:
+    """Parse stored JSON preferences into the typed Prefs model."""
     try:
         return Prefs.model_validate(raw or {})
     except Exception:
@@ -59,12 +71,14 @@ def _prefs(raw: dict[str, Any] | None) -> Prefs:
 
 
 def _first_name(full_name: str | None) -> str | None:
+    """Return the first word of a full name."""
     if not full_name:
         return None
     return full_name.strip().split()[0][:40]
 
 
 def _to_unit(unit: Unit, prop: Property, agent: AgentProfile, photo_count: int) -> UnitCandidate:
+    """Convert a unit row into the safe LLM candidate view."""
     return UnitCandidate(
         unit_id=unit.id,
         property_id=prop.id,
@@ -89,7 +103,19 @@ def _to_unit(unit: Unit, prop: Property, agent: AgentProfile, photo_count: int) 
     )
 
 
+def _roommate_ready(profile: StudentProfile) -> bool:
+    """A matchable profile still needs enough fields to be a candidate."""
+    return bool(
+        (profile.university or "").strip()
+        and profile.budget_max
+        and profile.budget_max > 0
+        and profile.move_in_date is not None
+        and (profile.lease_months or 0) > 0
+    )
+
+
 def _to_roommate(profile: StudentProfile, user: User) -> RoommateCandidate:
+    """Convert a student profile into the safe roommate candidate view."""
     return RoommateCandidate(
         student_id=user.id,
         first_name=_first_name(user.full_name),
@@ -103,6 +129,7 @@ def _to_roommate(profile: StudentProfile, user: User) -> RoommateCandidate:
 
 
 def _missing_fields(profile: StudentProfile) -> list[str]:
+    """Return the profile fields required before matching."""
     missing: list[str] = []
     if not (profile.university or "").strip():
         missing.append("university")
@@ -115,7 +142,18 @@ def _missing_fields(profile: StudentProfile) -> list[str]:
     return missing
 
 
+def missing_questions(profile: StudentProfile) -> list[str]:
+    """Human-readable questions for a ``needs_input`` run."""
+    return [REQUIRED_FIELDS[key] for key in _missing_fields(profile)]
+
+
+def relaxation_suggestions() -> list[str]:
+    """Concrete ways to widen the search after a ``no_match`` run."""
+    return list(RELAXATIONS.values())
+
+
 def _agent_summary(unit: UnitCandidate) -> AgentSummary:
+    """Build the safe agent summary shown in a bundle."""
     minutes = unit.agent_response_time_minutes
     if minutes >= 60:
         hours = minutes // 60
@@ -134,6 +172,7 @@ def _agent_summary(unit: UnitCandidate) -> AgentSummary:
 async def resolve_student(
     session: AsyncSession, *, student_id: str | None = None, email: str | None = None
 ) -> tuple[User, StudentProfile] | None:
+    """Resolve a student and profile by id or email."""
     stmt = select(User, StudentProfile).join(StudentProfile, StudentProfile.user_id == User.id)
     if student_id:
         stmt = stmt.where(User.id == student_id)
@@ -159,22 +198,56 @@ async def run_match(
     email: str | None = None,
     force_refresh: bool = False,
     settings: Settings | None = None,
+    run_id: str | None = None,
 ) -> MatchResult:
+    """Run one matching pass.
+
+    ``run_id`` lets the HTTP layer create a queued run, return ``202`` and then
+    hand the same row to a background task. Without it (CLI use), a new run is
+    created here.
+    """
     settings = settings or get_settings()
     started = time.perf_counter()
 
     resolved = await resolve_student(session, student_id=student_id, email=email)
     if resolved is None:
-        raise ValueError("student not found")
+        if student_id:
+            user = await session.scalar(select(User).where(User.id == student_id))
+        elif email:
+            user = await session.scalar(select(User).where(User.email == email))
+        else:
+            user = None
+        if user is None:
+            raise ValueError("student not found")
+        profile = StudentProfile(user_id=user.id)
+        session.add(profile)
+        await session.flush()
+        resolved = (user, profile)
     user, profile = resolved
 
-    run = MatchRun(student_id=user.id, status="running", steps=[])
-    session.add(run)
+    run: MatchRun
+    if run_id is None:
+        run = MatchRun(student_id=user.id, status="running", steps=[])
+        session.add(run)
+    else:
+        existing_run = await session.scalar(
+            select(MatchRun).where(MatchRun.id == run_id, MatchRun.student_id == user.id)
+        )
+        if existing_run is None:
+            raise ValueError("match run not found")
+        run = existing_run
+        run.status = "running"
+        run.steps = []
+        run.error = None
+        run.diagnostics = {}
+        run.context = {}
+        run.finished_at = None
     await session.flush()
 
     steps: list[dict[str, str]] = []
 
     def add_step(label: str, state: str = "done") -> None:
+        """Record a progress step on the match run."""
         steps.append({"label": label, "state": state})
         run.steps = list(steps)
 
@@ -186,6 +259,13 @@ async def run_match(
             run.steps = list(steps)
             run.finished_at = utcnow()
             run.latency_ms = int((time.perf_counter() - started) * 1000)
+            run.diagnostics = {
+                "fallback_reason": None,
+                "warnings": [],
+                "rewrite_count": 0,
+                "bundle_count": 0,
+            }
+            run.context = {}
             await session.commit()
             questions = [REQUIRED_FIELDS[key] for key in missing]
             return MatchResult(
@@ -219,6 +299,9 @@ async def run_match(
         )
         unit_rows = (await session.execute(unit_stmt)).all()
         units = [_to_unit(u, p, a, count) for u, p, a, count in unit_rows]
+        for unit in units:
+            unit.commute_km = commute_km(student, unit)
+            unit.commute_minutes = commute_minutes(student, unit)
 
         roommate_stmt = (
             select(StudentProfile, User)
@@ -230,7 +313,9 @@ async def run_match(
             )
         )
         roommate_rows = (await session.execute(roommate_stmt)).all()
-        roommates = [_to_roommate(sp, u) for sp, u in roommate_rows]
+        roommates = [
+            _to_roommate(sp, u) for sp, u in roommate_rows if _roommate_ready(sp)
+        ]
 
         add_step(f"Searched {len(units)} units")
         add_step(f"Scored {len(roommates)} roommates")
@@ -238,12 +323,24 @@ async def run_match(
         ranked_units = rank_units(student, units, settings.match_top_units)
         ranked_roommates = rank_roommates(student, roommates, settings.match_top_roommates)
 
-        if not ranked_units or not ranked_roommates:
+        if not ranked_units:
             add_step("No match at current filters", "failed")
             run.status = "no_match"
             run.steps = list(steps)
             run.finished_at = utcnow()
             run.latency_ms = int((time.perf_counter() - started) * 1000)
+            run.diagnostics = {
+                "fallback_reason": None,
+                "warnings": [],
+                "rewrite_count": 0,
+                "bundle_count": 0,
+            }
+            run.context = {
+                "profile": student.model_dump(mode="json"),
+                "units": [unit.public() for unit in ranked_units],
+                "roommates": [roommate.public() for roommate in ranked_roommates],
+                "bundles": [],
+            }
             await session.commit()
             relax = [value for value in RELAXATIONS.values()]
             return MatchResult(
@@ -258,7 +355,7 @@ async def run_match(
         used_llm = False
         fallback_reason: str | None = None
         usage: dict[str, int] | None = None
-        raw_bundles: list[dict] = []
+        raw_bundles: list[dict[str, Any]] = []
 
         if settings.llm_enabled:
             output, usage, failure = await rank_with_llm(
@@ -326,6 +423,31 @@ async def run_match(
         run.finished_at = utcnow()
         if fallback_reason and not used_llm:
             run.error = None
+        rewrite_count = sum(1 for warning in warnings if "Replaced" in warning)
+        run.diagnostics = {
+            "fallback_reason": fallback_reason,
+            "warnings": list(warnings),
+            "rewrite_count": rewrite_count,
+            "bundle_count": len(bundles),
+        }
+        run.context = {
+            "profile": student.model_dump(mode="json"),
+            "units": [unit.public() for unit in ranked_units],
+            "roommates": [roommate.public() for roommate in ranked_roommates],
+            "bundles": bundles,
+        }
+        logger.info(
+            "match run complete: run_id=%s fallback=%s fallback_reason=%s tokens=%s "
+            "latency_ms=%s bundles=%s warnings=%s rewrite_rate=%.2f",
+            run.id,
+            run.fallback,
+            fallback_reason,
+            run.tokens or {},
+            run.latency_ms,
+            len(bundles),
+            len(warnings),
+            rewrite_count / max(len(bundles), 1),
+        )
         await session.flush()
         await session.commit()
 

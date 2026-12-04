@@ -21,6 +21,7 @@ from app.models.base import Base, new_id, utcnow
 
 
 class MatchRun(Base):
+    """One matching run, including steps and diagnostics."""
     __tablename__ = "match_runs"
     __table_args__ = (
         CheckConstraint(
@@ -41,6 +42,10 @@ class MatchRun(Base):
     tokens: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
     latency_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    diagnostics: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+    # Internal snapshot of the profile, ranked candidates and bundles. Used by
+    # the follow-up chat so it remembers the exact units from this run.
+    context: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utcnow
     )
@@ -48,6 +53,7 @@ class MatchRun(Base):
 
 
 class MatchBundle(Base):
+    """One persisted bundle for a matching run."""
     __tablename__ = "match_bundles"
     __table_args__ = (
         CheckConstraint("band IN ('strong','good','stretch')", name="ck_match_bundles_band"),

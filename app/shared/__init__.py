@@ -1,3 +1,5 @@
+"""Shared settings, database, error, logging and model exports."""
+
 from app.shared.config import Settings, get_app_settings, get_settings
 from app.shared.db import create_engine_and_sessionmaker, get_db
 from app.shared.errors import (
@@ -10,11 +12,17 @@ from app.shared.logging import configure_logging, get_trace_id, register_trace_m
 from app.shared.models import (
     AgentProfile,
     Base,
+    ContactRequest,
+    CreditEntry,
     GenderPolicy,
+    Inquiry,
     MatchBundle,
     MatchRun,
+    Plan,
     Property,
+    Quote,
     StudentProfile,
+    Subscription,
     Unit,
     UnitPhoto,
     UnitStatus,
@@ -30,14 +38,20 @@ __all__ = [
     "AgentProfile",
     "AppError",
     "Base",
+    "ContactRequest",
+    "CreditEntry",
     "CursorPage",
     "ErrorEnvelope",
     "GenderPolicy",
+    "Inquiry",
     "MatchBundle",
     "MatchRun",
+    "Plan",
     "Property",
+    "Quote",
     "Settings",
     "StudentProfile",
+    "Subscription",
     "Unit",
     "UnitPhoto",
     "UnitStatus",

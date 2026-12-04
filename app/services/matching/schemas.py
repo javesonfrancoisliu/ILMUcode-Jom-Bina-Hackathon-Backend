@@ -28,6 +28,7 @@ class Prefs(BaseModel):
 
 
 class StudentProfileView(BaseModel):
+    """Student profile as seen by the scoring and LLM layers."""
     student_id: str
     university: str
     budget_min_sen: int
@@ -55,6 +56,8 @@ class UnitCandidate(BaseModel):
     amenities: list[str] = Field(default_factory=list)
     lat: float | None = None
     lng: float | None = None
+    commute_km: float | None = None
+    commute_minutes: int | None = None
     property_verified: bool = False
     agent_id: str
     agent_name: str | None = None
@@ -81,10 +84,12 @@ class RoommateCandidate(BaseModel):
     prefs: Prefs = Field(default_factory=Prefs)
 
     def public(self) -> dict[str, Any]:
+        """Return the safe, JSON-ready view of this candidate."""
         return self.model_dump(mode="json")
 
 
 class AgentSummary(BaseModel):
+    """Safe agent summary shown on a bundle."""
     name: str | None = None
     agency: str | None = None
     verified: bool = False
@@ -106,16 +111,19 @@ class LLMBundle(BaseModel):
 
 
 class LLMOutput(BaseModel):
+    """Top-level JSON schema the model must return."""
     bundles: list[LLMBundle] = Field(default_factory=list, max_length=3)
     missing_info: list[str] = Field(default_factory=list, max_length=5)
 
 
 class Step(BaseModel):
+    """One progress step in a match run."""
     label: str
     state: Literal["pending", "running", "done", "skipped", "failed"] = "done"
 
 
 class BundleResult(BaseModel):
+    """One match bundle returned to the student."""
     bundle_id: str
     unit_id: str
     roommate_ids: list[str] = Field(default_factory=list)
@@ -131,6 +139,7 @@ class BundleResult(BaseModel):
 
 
 class MatchResult(BaseModel):
+    """Result returned by the matching engine and CLI."""
     run_id: str
     status: RunStatus
     fallback: bool

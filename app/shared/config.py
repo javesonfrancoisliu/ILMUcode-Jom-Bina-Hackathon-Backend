@@ -1,3 +1,5 @@
+"""Application settings loaded from environment variables and the root .env file."""
+
 import json
 from functools import lru_cache
 from typing import Annotated
@@ -8,6 +10,7 @@ from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 
 def _normalize_origin_items(items: list[object]) -> list[str]:
+    """Validate and clean a list of CORS origins."""
     origins: list[str] = []
     for item in items:
         if not isinstance(item, str):
@@ -22,19 +25,46 @@ def _normalize_origin_items(items: list[object]) -> list[str]:
 
 
 class Settings(BaseSettings):
+    """Application settings loaded from environment variables and .env."""
     model_config = SettingsConfigDict(env_file=".env", extra="ignore", case_sensitive=False)
 
     app_env: str = "local"
     database_url: str = "postgresql+psycopg://rentaja:rentaja@localhost:5432/rentaja"
+
     clerk_jwks_url: str = ""
     clerk_issuer: str = ""
     clerk_audience: str = ""
+
     cors_origins: Annotated[list[str], NoDecode] = ["http://localhost:3000"]
+
     free_listing_limit: int = Field(default=5, ge=1)
+
+    deepseek_api_key: str = ""
+    deepseek_base_url: str = "https://api.deepseek.com"
+    deepseek_model: str = "deepseek-chat"
+
+    match_agent_enabled: bool = True
+    match_timeout_seconds: int = 45
+    match_max_tool_calls: int = 6
+    match_top_units: int = 8
+    match_top_roommates: int = 12
+    match_max_bundles: int = 3
+
+    chat_timeout_seconds: int = 30
+    chat_max_tool_calls: int = 3
+    chat_max_history: int = 12
+    chat_max_reply_chars: int = 800
+    chat_max_messages_per_session: int = 50
+
+    contact_requests_enabled: bool = True
+
+    resend_api_key: str = ""
+    notification_from_email: str = "RentAja <notifications@rentaja.app>"
 
     @field_validator("cors_origins", mode="before")
     @classmethod
     def parse_cors_origins(cls, value: object) -> list[str]:
+        """Parse a JSON array or comma-separated CORS origin list."""
         if isinstance(value, list):
             return _normalize_origin_items(value)
         if isinstance(value, str):
@@ -49,13 +79,20 @@ class Settings(BaseSettings):
             return _normalize_origin_items([part for part in raw.split(",")])
         raise ValueError("Invalid cors_origins value")
 
+    @property
+    def llm_enabled(self) -> bool:
+        """Return whether the LLM is enabled and configured."""
+        return self.match_agent_enabled and bool(self.deepseek_api_key.strip())
+
 
 @lru_cache
 def get_settings() -> Settings:
+    """Return the cached application settings."""
     return Settings()
 
 
 def get_app_settings(request: Request) -> Settings:
+    """Return settings from app state or the cached defaults."""
     state_settings = getattr(request.app.state, "settings", None)
     if isinstance(state_settings, Settings):
         return state_settings
