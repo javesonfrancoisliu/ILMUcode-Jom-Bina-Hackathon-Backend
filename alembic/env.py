@@ -11,13 +11,14 @@ from alembic import context
 from app.models import Base
 from app.runtime import run_async
 from app.shared.config import get_settings
+from app.shared.db import format_alembic_database_url
 
 config = context.config
 
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
-config.set_main_option("sqlalchemy.url", get_settings().database_url)
+config.set_main_option("sqlalchemy.url", format_alembic_database_url(get_settings().database_url))
 target_metadata = Base.metadata
 
 
