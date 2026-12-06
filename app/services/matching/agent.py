@@ -1,4 +1,4 @@
-"""DeepSeek tool loop for reranking + explanations.
+"""ILMU primary / DeepSeek fallback tool loop for reranking + explanations.
 
 The model never sees contact data and can only call tools over this run's
 pre-filtered candidates. Results are schema-validated and fact-checked before
@@ -7,11 +7,17 @@ anything reaches the database.
 
 from __future__ import annotations
 
-import asyncio
 import json
+import logging
 from typing import Any
 
-from app.services.matching.llm import DeepSeekClient, usage_of
+from pydantic import ValidationError
+
+from app.services.matching.llm import (
+    OpenAIChatClient,
+    call_with_fallback,
+    run_tool_loop,
+)
 from app.services.matching.schemas import (
     LLMOutput,
     RoommateCandidate,
@@ -263,37 +269,38 @@ def _parse_output(text: str) -> tuple[LLMOutput | None, str | None]:
         return None, "response was not valid JSON"
     try:
         return LLMOutput.model_validate(_normalize_payload(payload)), None
-    except Exception as exc:  # pydantic ValidationError
+    except ValidationError as exc:
         return None, _validation_reason(exc)
 
 
-async def _repair(
-    client: DeepSeekClient,
-    messages: list[dict[str, Any]],
-    bad_output: str,
-    error: str,
-) -> tuple[LLMOutput | None, dict[str, int]]:
-    """Ask the model once to repair an invalid JSON response."""
-    repair_messages = [
-        *messages,
-        {"role": "assistant", "content": bad_output[:4000]},
-        {
-            "role": "user",
-            "content": (
-                "That output failed validation: "
-                f"{error}. Return the corrected JSON object only, matching the schema."
-            ),
-        },
-    ]
-    response = await client.complete(
-        repair_messages,
-        response_format={"type": "json_object"},
+def _parse_rank_output(text: str) -> tuple[LLMOutput | None, str | None]:
+    parsed, error = _parse_output(text)
+    if parsed is not None and not parsed.bundles:
+        return None, "bundles must contain at least 1 bundle"
+    return parsed, error
+
+
+logger = logging.getLogger(__name__)
+
+
+async def _rank_with_client(
+    client: OpenAIChatClient,
+    profile: StudentProfileView,
+    units: list[UnitCandidate],
+    roommates: list[RoommateCandidate],
+    settings: Settings,
+) -> tuple[LLMOutput | None, dict[str, int], str | None]:
+    """Run the tool loop against one configured LLM client."""
+    return await run_tool_loop(
+        client=client,
+        messages=build_messages(profile, units, roommates),
+        tools=MatchTools(profile, units, roommates),
+        tool_specs=TOOL_SPECS,
+        max_tool_calls=settings.match_max_tool_calls,
         max_tokens=1400,
+        parse_fn=_parse_rank_output,
+        repair_suffix="Return the corrected JSON object only, matching the schema.",
     )
-    usage = usage_of(response)
-    content = response.choices[0].message.content or ""
-    parsed, _ = _parse_output(content)
-    return parsed, usage
 
 
 async def rank_with_llm(
@@ -302,86 +309,10 @@ async def rank_with_llm(
     roommates: list[RoommateCandidate],
     settings: Settings,
 ) -> tuple[LLMOutput | None, dict[str, int], str | None]:
-    """Run the tool loop. Returns (output, usage, failure_reason)."""
-    empty = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
-    if not settings.llm_enabled:
-        return None, empty, "agent_disabled_or_missing_key"
-    client = DeepSeekClient(settings)
-    tools = MatchTools(profile, units, roommates)
-    messages = build_messages(profile, units, roommates)
-    totals = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
-    tool_calls = 0
-    try:
-        async with asyncio.timeout(settings.match_timeout_seconds):
-            while True:
-                response = await client.complete(messages, tools=TOOL_SPECS)
-                usage = usage_of(response)
-                for key in totals:
-                    totals[key] += usage[key]
-
-                message = response.choices[0].message
-                if message.tool_calls and tool_calls < settings.match_max_tool_calls:
-                    messages.append(
-                        {
-                            "role": "assistant",
-                            "content": message.content,
-                            "tool_calls": [
-                                {
-                                    "id": call.id,
-                                    "type": "function",
-                                    "function": {
-                                        "name": call.function.name,
-                                        "arguments": call.function.arguments,
-                                    },
-                                }
-                                for call in message.tool_calls
-                            ],
-                        }
-                    )
-                    for call in message.tool_calls:
-                        if tool_calls >= settings.match_max_tool_calls:
-                            break
-                        tool_calls += 1
-                        try:
-                            arguments = json.loads(call.function.arguments or "{}")
-                            if not isinstance(arguments, dict):
-                                arguments = {}
-                        except json.JSONDecodeError:
-                            arguments = {}
-                        result = tools.run(call.function.name, arguments)
-                        messages.append(
-                            {
-                                "role": "tool",
-                                "tool_call_id": call.id,
-                                "content": _dumps(result),
-                            }
-                        )
-                    if tool_calls >= settings.match_max_tool_calls:
-                        messages.append(
-                            {
-                                "role": "user",
-                                "content": "Tool budget exhausted. Return the final JSON now.",
-                            }
-                        )
-                    continue
-
-                content = message.content or ""
-                parsed, error = _parse_output(content)
-                if parsed is not None:
-                    return parsed, totals, None
-
-                repaired, repair_usage = await _repair(
-                    client, messages, content, error or "invalid output"
-                )
-                for key in totals:
-                    totals[key] += repair_usage[key]
-                if repaired is not None:
-                    return repaired, totals, None
-                return None, totals, f"schema_invalid: {error}"
-
-    except TimeoutError:
-        return None, totals, "timeout"
-    except Exception as exc:  # network / provider / auth
-        return None, totals, f"llm_error: {type(exc).__name__}: {str(exc)[:200]}"
-    finally:
-        await client.close()
+    """Run the tool loop with ILMU primary and DeepSeek fallback."""
+    return await call_with_fallback(
+        settings,
+        settings.match_timeout_seconds,
+        lambda client: _rank_with_client(client, profile, units, roommates, settings),
+        logger,
+    )

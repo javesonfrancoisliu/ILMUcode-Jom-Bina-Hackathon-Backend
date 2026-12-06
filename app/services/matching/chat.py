@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-import asyncio
 import json
+import logging
 import re
 from typing import Any
 
@@ -14,7 +14,12 @@ from app.services.matching.agent import (
     _comparison_facts,
     extract_json,
 )
-from app.services.matching.llm import DeepSeekClient, usage_of
+from app.services.matching.llm import (
+    OpenAIChatClient,
+    call_with_fallback,
+    empty_usage,
+    run_tool_loop,
+)
 from app.services.matching.schemas import (
     RoommateCandidate,
     StudentProfileView,
@@ -259,121 +264,65 @@ def _context_models(
     return profile, units, roommates, None
 
 
+logger = logging.getLogger(__name__)
+
+
+async def _chat_with_client(
+    client: OpenAIChatClient,
+    profile: StudentProfileView,
+    units: list[UnitCandidate],
+    roommates: list[RoommateCandidate],
+    bundles: list[dict[str, Any]],
+    allowed_ids: set[str],
+    history: list[dict[str, str]],
+    message: str,
+    settings: Settings,
+) -> tuple[ChatOutput | None, dict[str, int], str | None]:
+    """Run the follow-up chat tool loop against one configured LLM client."""
+    return await run_tool_loop(
+        client=client,
+        messages=build_chat_messages(profile, units, roommates, bundles, history, message),
+        tools=MatchTools(profile, units, roommates),
+        tool_specs=TOOL_SPECS,
+        max_tool_calls=settings.chat_max_tool_calls,
+        max_tokens=MAX_TOKENS,
+        parse_fn=lambda content: _parse_chat_output(
+            content, allowed_ids, settings.chat_max_reply_chars
+        ),
+        repair_suffix="Return the corrected JSON object only.",
+    )
+
+
 async def chat_with_llm(
     context: dict[str, Any],
     history: list[dict[str, str]],
     message: str,
     settings: Settings,
 ) -> tuple[ChatOutput | None, dict[str, int], str | None]:
-    """Run the follow-up tool loop and return a validated reply."""
-    empty = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+    """Run the follow-up tool loop with ILMU primary and DeepSeek fallback."""
     if not settings.llm_enabled:
-        return None, empty, "agent_disabled_or_missing_key"
+        return None, empty_usage(), "agent_disabled_or_missing_key"
     profile, units, roommates, error = _context_models(context)
     if profile is None:
-        return None, empty, error
+        return None, empty_usage(), error
     bundles = [item for item in context.get("bundles") or [] if isinstance(item, dict)]
     allowed_ids = {unit.unit_id for unit in units}
-    client = DeepSeekClient(settings)
-    tools = MatchTools(profile, units, roommates)
-    messages = build_chat_messages(profile, units, roommates, bundles, history, message)
-    totals = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
-    tool_calls = 0
-    try:
-        async with asyncio.timeout(settings.chat_timeout_seconds):
-            while True:
-                response = await client.complete(messages, tools=TOOL_SPECS)
-                usage = usage_of(response)
-                for key in totals:
-                    totals[key] += usage[key]
-                reply_message = response.choices[0].message
-                if reply_message.tool_calls and tool_calls < settings.chat_max_tool_calls:
-                    messages.append(
-                        {
-                            "role": "assistant",
-                            "content": reply_message.content,
-                            "tool_calls": [
-                                {
-                                    "id": call.id,
-                                    "type": "function",
-                                    "function": {
-                                        "name": call.function.name,
-                                        "arguments": call.function.arguments,
-                                    },
-                                }
-                                for call in reply_message.tool_calls
-                            ],
-                        }
-                    )
-                    for call in reply_message.tool_calls:
-                        if tool_calls >= settings.chat_max_tool_calls:
-                            break
-                        tool_calls += 1
-                        try:
-                            arguments = json.loads(call.function.arguments or "{}")
-                            if not isinstance(arguments, dict):
-                                arguments = {}
-                        except json.JSONDecodeError:
-                            arguments = {}
-                        result = tools.run(call.function.name, arguments)
-                        messages.append(
-                            {
-                                "role": "tool",
-                                "tool_call_id": call.id,
-                                "content": json.dumps(
-                                    result, ensure_ascii=False, default=str
-                                ),
-                            }
-                        )
-                    if tool_calls >= settings.chat_max_tool_calls:
-                        messages.append(
-                            {
-                                "role": "user",
-                                "content": "Tool budget exhausted. Return the final JSON now.",
-                            }
-                        )
-                    continue
-
-                content = reply_message.content or ""
-                parsed, parse_error = _parse_chat_output(
-                    content, allowed_ids, settings.chat_max_reply_chars
-                )
-                if parsed is not None:
-                    return parsed, totals, None
-
-                repaired_response = await client.complete(
-                    [
-                        *messages,
-                        {"role": "assistant", "content": content[:4000]},
-                        {
-                            "role": "user",
-                            "content": (
-                                "That output failed validation: "
-                                f"{parse_error}. Return the corrected JSON object only."
-                            ),
-                        },
-                    ],
-                    response_format={"type": "json_object"},
-                    max_tokens=MAX_TOKENS,
-                )
-                repair_usage = usage_of(repaired_response)
-                for key in totals:
-                    totals[key] += repair_usage[key]
-                repaired, _ = _parse_chat_output(
-                    repaired_response.choices[0].message.content or "",
-                    allowed_ids,
-                    settings.chat_max_reply_chars,
-                )
-                if repaired is not None:
-                    return repaired, totals, None
-                return None, totals, f"schema_invalid: {parse_error}"
-
-    except TimeoutError:
-        return None, totals, "timeout"
-    except Exception as exc:
-        return None, totals, f"llm_error: {type(exc).__name__}: {str(exc)[:200]}"
-    finally:
-        await client.close()
+    return await call_with_fallback(
+        settings,
+        settings.chat_timeout_seconds,
+        lambda client: _chat_with_client(
+            client,
+            profile,
+            units,
+            roommates,
+            bundles,
+            allowed_ids,
+            history,
+            message,
+            settings,
+        ),
+        logger,
+    )
 
 
 __all__ = [

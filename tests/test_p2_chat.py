@@ -38,6 +38,7 @@ def _chat_settings(database_url: str) -> Settings:
         clerk_jwks_url="https://clerk.test/.well-known/jwks.json",
         clerk_issuer="https://clerk.test",
         match_agent_enabled=True,
+        ilmu_api_key="",
         deepseek_api_key="sk-test",
         chat_timeout_seconds=5,
     )
@@ -168,7 +169,7 @@ async def test_chat_remembers_units_and_is_multi_turn(
         return _FakeResponse(replies[len(calls) - 1])
 
     monkeypatch.setattr(
-        "app.services.matching.agent.DeepSeekClient.complete",
+        "app.services.matching.llm.DeepSeekClient.complete",
         fake_complete,
     )
     chat_settings = _chat_settings(base_url)

@@ -12,7 +12,7 @@
 | DB | PostgreSQL 16 | Relational state, advisory locks |
 | Cache | Redis / Key Value (optional) | Match result cache |
 | Auth | Clerk + Bearer JWT | Cross-domain auth without cookies |
-| AI | DeepSeek `deepseek-chat` via `openai` SDK | Rerank + explain |
+| AI | ILMU `ilmu-glm-5.3` (DeepSeek fallback) via `openai` SDK | Rerank + explain |
 | Agent loop | Custom async tool loop | Explicit, debuggable, no framework |
 | Payments | Stripe Checkout (test) | Agent plans, quote packs |
 | Photos | Cloudinary unsigned preset | Upload + transforms |
@@ -271,7 +271,10 @@ Seed accounts (password `Demo1234!`): `aina@student.demo`, `daniel@student.demo`
 | Variable | Notes |
 |---|---|
 | `DATABASE_URL` | injected by Render |
-| `DEEPSEEK_API_KEY` | **never** expose to the frontend |
+| `ILMU_API_KEY` | **never** expose to the frontend (primary LLM) |
+| `ILMU_BASE_URL` | `https://api.ilmu.ai/v1` |
+| `ILMU_MODEL` | `ilmu-glm-5.3` |
+| `DEEPSEEK_API_KEY` | **never** expose to the frontend (fallback LLM) |
 | `DEEPSEEK_BASE_URL` | `https://api.deepseek.com` |
 | `DEEPSEEK_MODEL` | `deepseek-chat` |
 | `CLERK_JWKS_URL` | JWT verify |
@@ -336,7 +339,7 @@ Dependency-first. Each step should end with something visible end-to-end.
 | 5 | Publish endpoint + quota check + 402 | 4 | 6th publish blocked |
 | 6 | Student profile + onboarding autosave | 2, 3 | Preferences persist |
 | 7 | Match run (rules only) + polling + bundles table | 2, 5, 6 | 3 bundles from code, no AI |
-| 8 | DeepSeek tool loop + schema + fact-check + fallback | 7 | Explained bundles, AI on/off |
+| 8 | ILMU tool loop + DeepSeek fallback + schema + fact-check | 7 | Explained bundles, AI on/off |
 | 9 | Inquiries + quotes + credit ledger | 5 | Quote sent, credit decremented |
 | 10 | Agent profile contact channels + verification | 3 | Verified badge, channels saved |
 | 11 | Contact request endpoint + reveal gating + limits | 4, 10 | Phone/WhatsApp/email revealed once |

@@ -27,10 +27,11 @@ async def test_rank_with_llm_timeout_returns_failure_reason(
 ) -> None:
     """Test rank with llm timeout returns failure reason."""
     monkeypatch.setattr(
-        "app.services.matching.agent.DeepSeekClient.complete",
+        "app.services.matching.llm.DeepSeekClient.complete",
         _raise_timeout,
     )
     settings = Settings(
+        ilmu_api_key="",
         deepseek_api_key="sk-test",
         match_agent_enabled=True,
         match_timeout_seconds=1,
