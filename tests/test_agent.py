@@ -47,7 +47,7 @@ def test_prompt_marks_bio_as_untrusted_and_has_no_contact_data() -> None:
 @pytest.mark.asyncio
 async def test_rank_with_llm_is_noop_when_disabled() -> None:
     """Test rank with llm is noop when disabled."""
-    settings = Settings(deepseek_api_key="", match_agent_enabled=True)
+    settings = Settings(ilmu_api_key="", deepseek_api_key="", match_agent_enabled=True)
     profile = make_profile()
     output, usage, reason = await rank_with_llm(
         profile,
@@ -206,10 +206,11 @@ async def test_llm_output_is_normalized_and_fact_checked(
         return _FakeResponse(json.dumps(payload))
 
     monkeypatch.setattr(
-        "app.services.matching.agent.DeepSeekClient.complete",
+        "app.services.matching.llm.DeepSeekClient.complete",
         fake_complete,
     )
     settings = Settings(
+        ilmu_api_key="",
         deepseek_api_key="sk-test",
         match_agent_enabled=True,
         match_timeout_seconds=5,

@@ -39,6 +39,10 @@ class Settings(BaseSettings):
 
     free_listing_limit: int = Field(default=5, ge=1)
 
+    ilmu_api_key: str = ""
+    ilmu_base_url: str = "https://api.ilmu.ai/v1"
+    ilmu_model: str = "ilmu-glm-5.3"
+
     deepseek_api_key: str = ""
     deepseek_base_url: str = "https://api.deepseek.com"
     deepseek_model: str = "deepseek-chat"
@@ -81,8 +85,10 @@ class Settings(BaseSettings):
 
     @property
     def llm_enabled(self) -> bool:
-        """Return whether the LLM is enabled and configured."""
-        return self.match_agent_enabled and bool(self.deepseek_api_key.strip())
+        """Return whether an LLM provider is enabled and configured."""
+        return self.match_agent_enabled and (
+            bool(self.ilmu_api_key.strip()) or bool(self.deepseek_api_key.strip())
+        )
 
 
 @lru_cache

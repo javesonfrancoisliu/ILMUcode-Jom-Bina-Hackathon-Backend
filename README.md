@@ -18,7 +18,7 @@ frontend live in the main repo:
 ## Stack
 
 FastAPI 0.115.x · Python 3.12 · SQLAlchemy 2.0 + Alembic · PostgreSQL 16 ·
-Clerk JWT · DeepSeek · Resend (optional) · Stripe (deferred) · Render
+Clerk JWT · ILMU API (DeepSeek fallback) · Resend (optional) · Stripe (deferred) · Render
 
 ## Quick start
 
@@ -58,7 +58,10 @@ psycopg's async driver cannot run on the default `ProactorEventLoop`.
 | Variable | Required | Purpose |
 |---|---|---|
 | `DATABASE_URL` | yes | Postgres URL; the app adds `+psycopg` if omitted |
-| `DEEPSEEK_API_KEY` | for AI | Enables the DeepSeek rerank/chat paths; empty means rules-only |
+| `ILMU_API_KEY` | for AI | Enables primary ILMU rerank/chat paths (`ilmu-glm-5.3`); falls back to DeepSeek/rules |
+| `ILMU_BASE_URL` | no | Primary ILMU OpenAI-compatible URL (default `https://api.ilmu.ai/v1`) |
+| `ILMU_MODEL` | no | Primary ILMU model (default `ilmu-glm-5.3`) |
+| `DEEPSEEK_API_KEY` | fallback | Optional DeepSeek fallback when ILMU is unset/unavailable; empty means rules-only |
 | `CLERK_JWKS_URL` | for auth | Clerk Frontend API URL + `/.well-known/jwks.json` |
 | `CLERK_ISSUER` | for auth | Clerk Frontend API URL, no trailing slash |
 | `CLERK_AUDIENCE` | no | Optional token audience; blank skips `aud` verification |
@@ -154,9 +157,9 @@ profile.
 - `GET /api/v1/matches/runs/{run_id}` → status, steps, bundles, `missing_info`
 - `GET /api/v1/matches/{bundle_id}`
 
-Pipeline: load profile → hard filters → deterministic rubric → DeepSeek rerank
-and explanation → validation/fact-check → persist. Rules-only mode still works
-with `MATCH_AGENT_ENABLED=false` or a missing key. Recent runs are reused for 24
+Pipeline: load profile → hard filters → deterministic rubric → ILMU rerank
+(automatic DeepSeek fallback) and explanation → validation/fact-check → persist. Rules-only mode still works
+with `MATCH_AGENT_ENABLED=false` or no configured LLM key. Recent runs are reused for 24
 hours unless `force_refresh` is set.
 
 ### Contact requests
