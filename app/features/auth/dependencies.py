@@ -107,12 +107,21 @@ async def get_current_user(
                                 "failed_to_update_clerk_user_id",
                                 clerk_sub=claims.sub,
                                 email=resolved_email,
+                                exc_info=inner_exc,
                             )
-                            raise AppError(
-                                status_code=409,
-                                code="CONFLICT",
-                                message="Unable to update user record.",
-                            ) from inner_exc
+                            # Check if the race was resolved by another request
+                            race_resolved = await auth_db.scalar(
+                                select(User).where(User.clerk_user_id == claims.sub)
+                            )
+                            if race_resolved is not None:
+                                # Another concurrent request already updated it
+                                user = race_resolved
+                            else:
+                                raise AppError(
+                                    status_code=409,
+                                    code="CONFLICT",
+                                    message="Unable to update user record.",
+                                ) from inner_exc
                     else:
                         raise AppError(
                             status_code=409,
@@ -132,7 +141,25 @@ async def get_current_user(
                 await auth_db.refresh(user)
             except IntegrityError as exc:
                 await auth_db.rollback()
-                auth_dep_logger.warning("user_email_sync_conflict", clerk_sub=claims.sub)
+                auth_dep_logger.warning(
+                    "user_email_sync_conflict",
+                    clerk_sub=claims.sub,
+                    email=claims.email,
+                    exc_info=exc,
+                )
+                # Check if the collision is because another user was deleted and recreated
+                # with this email, and we're trying to sync a placeholder to that email
+                existing_email_user = await auth_db.scalar(
+                    select(User).where(User.email == claims.email)
+                )
+                if existing_email_user is not None and existing_email_user.id != user.id:
+                    # Another user owns this email now - cannot sync placeholder
+                    raise AppError(
+                        status_code=409,
+                        code="CONFLICT",
+                        message="Email already registered to another account.",
+                    ) from exc
+                # Unexpected constraint violation
                 raise AppError(
                     status_code=409,
                     code="CONFLICT",

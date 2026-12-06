@@ -600,3 +600,144 @@ async def test_active_email_collision_returns_409_and_oversized_sub_returns_401(
             "UNAUTHORIZED",
             oversized_email_res.headers.get("x-trace-id"),
         )
+
+
+async def test_deleted_agent_recreation_preserves_role_update(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Test that when an agent is deleted from Clerk and recreated, the role is updated."""
+    clear_jwks_cache()
+    base_settings = Settings()
+    await _reset_and_seed_auth_users(base_settings.database_url)
+
+    private_key, jwks_payload = _generate_rsa_jwk_pair()
+    monkeypatch.setattr(
+        "jwt.jwks_client.PyJWKClient.fetch_data",
+        lambda self: jwks_payload,
+    )
+
+    settings = Settings(
+        database_url=base_settings.database_url,
+        clerk_jwks_url="https://clerk.test/.well-known/jwks.json",
+        clerk_issuer="https://clerk.test",
+    )
+    app = create_app(settings=settings)
+
+    # Token for agent deleted and recreated in Clerk
+    recreated_agent_token = _sign_token(
+        private_key,
+        sub="clerk_new_agent_id_999",
+        email="agent01@agent.demo",
+        public_metadata={"role": "agent"},
+    )
+
+    async with (
+        app.router.lifespan_context(app),
+        AsyncClient(
+            transport=ASGITransport(app=app),
+            base_url="http://test",
+        ) as client,
+    ):
+        # Agent deleted from Clerk and recreated - should update existing DB record
+        recreated_res = await client.get(
+            "/api/v1/me",
+            headers={"Authorization": f"Bearer {recreated_agent_token}"},
+        )
+        assert recreated_res.status_code == 200
+        recreated_data = recreated_res.json()
+        assert recreated_data["email"] == "agent01@agent.demo"
+        assert recreated_data["role"] == "agent"
+
+        # Verify the clerk_user_id was updated to the new one
+        engine_check, session_maker_check = create_engine_and_sessionmaker(
+            base_settings.database_url
+        )
+        try:
+            async with session_maker_check() as session:
+                updated_user = await session.scalar(
+                    select(User).where(User.email == "agent01@agent.demo")
+                )
+                assert updated_user is not None
+                assert updated_user.clerk_user_id == "clerk_new_agent_id_999"
+                assert updated_user.role == "agent"
+        finally:
+            await engine_check.dispose()
+
+
+async def test_placeholder_sync_collision_after_recreation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Test that a placeholder user cannot sync to an email updated by a recreated user."""
+    clear_jwks_cache()
+    base_settings = Settings()
+    await _reset_and_seed_auth_users(base_settings.database_url)
+
+    private_key, jwks_payload = _generate_rsa_jwk_pair()
+    monkeypatch.setattr(
+        "jwt.jwks_client.PyJWKClient.fetch_data",
+        lambda self: jwks_payload,
+    )
+
+    # Create a placeholder user and a user that will be "deleted and recreated"
+    engine, session_maker = create_engine_and_sessionmaker(base_settings.database_url)
+    try:
+        async with session_maker() as session, session.begin():
+            session.add(
+                User(
+                    id=new_id("usr"),
+                    clerk_user_id="clerk_placeholder_sync_test",
+                    role="student",
+                    email="clerk_placeholder_sync_test@users.clerk.local",
+                    status="active",
+                )
+            )
+    finally:
+        await engine.dispose()
+
+    settings = Settings(
+        database_url=base_settings.database_url,
+        clerk_jwks_url="https://clerk.test/.well-known/jwks.json",
+        clerk_issuer="https://clerk.test",
+    )
+    app = create_app(settings=settings)
+
+    # First, recreate a deleted user with admin01@rentaja.demo
+    recreated_user_token = _sign_token(
+        private_key,
+        sub="clerk_new_admin_recreated",
+        email="admin01@rentaja.demo",
+    )
+
+    # Then try to sync placeholder to the same email
+    placeholder_sync_token = _sign_token(
+        private_key,
+        sub="clerk_placeholder_sync_test",
+        email="admin01@rentaja.demo",
+    )
+
+    async with (
+        app.router.lifespan_context(app),
+        AsyncClient(
+            transport=ASGITransport(app=app),
+            base_url="http://test",
+        ) as client,
+    ):
+        # First request: recreate the admin user
+        recreated_res = await client.get(
+            "/api/v1/me",
+            headers={"Authorization": f"Bearer {recreated_user_token}"},
+        )
+        assert recreated_res.status_code == 200
+        assert recreated_res.json()["email"] == "admin01@rentaja.demo"
+
+        # Second request: try to sync placeholder to the same email (should fail)
+        sync_res = await client.get(
+            "/api/v1/me",
+            headers={"Authorization": f"Bearer {placeholder_sync_token}"},
+        )
+        assert sync_res.status_code == 409
+        _assert_error_envelope(
+            sync_res.json(),
+            "CONFLICT",
+            sync_res.headers.get("x-trace-id"),
+        )
