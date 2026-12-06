@@ -69,17 +69,56 @@ async def get_current_user(
                 await auth_db.refresh(user)
             except IntegrityError as exc:
                 await auth_db.rollback()
-                auth_dep_logger.warning("user_upsert_integrity_error", clerk_sub=claims.sub)
+                auth_dep_logger.warning(
+                    "user_upsert_integrity_error", clerk_sub=claims.sub, email=resolved_email
+                )
+                # Check if clerk_user_id already exists (concurrent insert race)
                 existing = await auth_db.scalar(
                     select(User).where(User.clerk_user_id == claims.sub)
                 )
-                if existing is None:
-                    raise AppError(
-                        status_code=409,
-                        code="CONFLICT",
-                        message="Email already registered to another account.",
-                    ) from exc
-                user = existing
+                if existing is not None:
+                    user = existing
+                else:
+                    # Check if email exists with different clerk_user_id
+                    existing_by_email = await auth_db.scalar(
+                        select(User).where(User.email == resolved_email)
+                    )
+                    if existing_by_email is not None:
+                        # User was deleted from Clerk and recreated with new clerk_user_id
+                        # Trust Clerk as source of truth and update the DB record
+                        auth_dep_logger.info(
+                            "updating_clerk_user_id_for_deleted_and_recreated_user",
+                            old_clerk_id=existing_by_email.clerk_user_id,
+                            new_clerk_id=claims.sub,
+                            email=resolved_email,
+                            user_id=existing_by_email.id,
+                        )
+                        existing_by_email.clerk_user_id = claims.sub
+                        existing_by_email.role = claims.role
+                        existing_by_email.status = "active"
+                        existing_by_email.email = resolved_email
+                        try:
+                            await auth_db.commit()
+                            await auth_db.refresh(existing_by_email)
+                            user = existing_by_email
+                        except IntegrityError as inner_exc:
+                            await auth_db.rollback()
+                            auth_dep_logger.error(
+                                "failed_to_update_clerk_user_id",
+                                clerk_sub=claims.sub,
+                                email=resolved_email,
+                            )
+                            raise AppError(
+                                status_code=409,
+                                code="CONFLICT",
+                                message="Unable to update user record.",
+                            ) from inner_exc
+                    else:
+                        raise AppError(
+                            status_code=409,
+                            code="CONFLICT",
+                            message="Email already registered to another account.",
+                        ) from exc
         if user.status != "active":
             raise AppError(
                 status_code=403,

@@ -520,7 +520,8 @@ async def test_active_email_collision_returns_409_and_oversized_sub_returns_401(
         clerk_issuer="https://clerk.test",
     )
     app = create_app(settings=settings)
-    new_user_collision_token = _sign_token(
+    # Token for user deleted and recreated in Clerk - should update clerk_user_id
+    recreated_user_token = _sign_token(
         private_key,
         sub="clerk_brand_new_999",
         email="student01@student.demo",
@@ -544,17 +545,29 @@ async def test_active_email_collision_returns_409_and_oversized_sub_returns_401(
             base_url="http://test",
         ) as client,
     ):
-        insert_conflict = await client.get(
+        # User deleted from Clerk and recreated - should update existing DB record
+        recreated_res = await client.get(
             "/api/v1/me",
-            headers={"Authorization": f"Bearer {new_user_collision_token}"},
+            headers={"Authorization": f"Bearer {recreated_user_token}"},
         )
-        assert insert_conflict.status_code == 409
-        _assert_error_envelope(
-            insert_conflict.json(),
-            "CONFLICT",
-            insert_conflict.headers.get("x-trace-id"),
+        assert recreated_res.status_code == 200
+        recreated_data = recreated_res.json()
+        assert recreated_data["email"] == "student01@student.demo"
+        # Verify the clerk_user_id was updated to the new one
+        engine_check, session_maker_check = create_engine_and_sessionmaker(
+            base_settings.database_url
         )
+        try:
+            async with session_maker_check() as session:
+                updated_user = await session.scalar(
+                    select(User).where(User.email == "student01@student.demo")
+                )
+                assert updated_user is not None
+                assert updated_user.clerk_user_id == "clerk_brand_new_999"
+        finally:
+            await engine_check.dispose()
 
+        # Placeholder user trying to sync to already-used email should still fail
         sync_conflict = await client.get(
             "/api/v1/me",
             headers={"Authorization": f"Bearer {sync_collision_token}"},
