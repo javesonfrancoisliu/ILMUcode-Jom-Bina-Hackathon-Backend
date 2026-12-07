@@ -1,5 +1,6 @@
 import asyncio
 import json
+import threading
 from dataclasses import dataclass
 from functools import lru_cache
 
@@ -10,6 +11,10 @@ from jwt import PyJWKClient, PyJWKClientConnectionError, PyJWTError
 from app.shared import AppError, Settings, UserRole
 
 auth_logger = structlog.get_logger("rentaja.auth")
+JWKS_CACHE_TTL_SECONDS = 3600
+JWKS_TIMEOUT_SECONDS = 5
+_locks_guard = threading.Lock()
+_jwks_locks: dict[str, threading.Lock] = {}
 
 
 @dataclass(frozen=True)
@@ -21,11 +26,28 @@ class ClerkClaims:
 
 @lru_cache(maxsize=8)
 def _get_jwk_client(jwks_url: str) -> PyJWKClient:
-    return PyJWKClient(jwks_url, cache_jwk_set=True, lifespan=300)
+    return PyJWKClient(
+        jwks_url,
+        cache_keys=True,
+        cache_jwk_set=True,
+        lifespan=JWKS_CACHE_TTL_SECONDS,
+        timeout=JWKS_TIMEOUT_SECONDS,
+    )
+
+
+def _get_jwks_lock(jwks_url: str) -> threading.Lock:
+    with _locks_guard:
+        lock = _jwks_locks.get(jwks_url)
+        if lock is None:
+            lock = threading.Lock()
+            _jwks_locks[jwks_url] = lock
+        return lock
 
 
 def clear_jwks_cache() -> None:
     _get_jwk_client.cache_clear()
+    with _locks_guard:
+        _jwks_locks.clear()
 
 
 def _extract_role(payload: dict[str, object]) -> UserRole:
@@ -48,7 +70,8 @@ def _decode_sync(
     audience: str,
 ) -> dict[str, object]:
     client = _get_jwk_client(jwks_url)
-    signing_key = client.get_signing_key_from_jwt(token)
+    with _get_jwks_lock(jwks_url):
+        signing_key = client.get_signing_key_from_jwt(token)
     if audience:
         decoded = jwt.decode(
             token,

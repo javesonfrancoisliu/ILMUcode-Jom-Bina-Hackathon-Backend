@@ -20,7 +20,14 @@ class PublicStatsOut(BaseModel):
     agents_count: int
 
 
+@health_router.get("/", response_model=HealthOut, include_in_schema=False)
+@health_router.head("/", include_in_schema=False)
+async def root_health() -> HealthOut:
+    return HealthOut(status="ok")
+
+
 @health_router.get("/healthz", response_model=HealthOut)
+@health_router.head("/healthz", include_in_schema=False)
 async def healthz() -> HealthOut:
     return HealthOut(status="ok")
 

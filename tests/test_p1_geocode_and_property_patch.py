@@ -171,9 +171,11 @@ async def test_geocode_search_rbac_caching_and_errors(
 
     def mock_handler(request: httpx.Request) -> httpx.Response:
         nonlocal calls
+        assert request.headers.get("User-Agent")
+        if "photon" in request.url.host:
+            return httpx.Response(503, text="fallback down")
         calls += 1
         assert request.url.params.get("countrycodes") == "my"
-        assert request.headers.get("User-Agent")
         if request.url.params.get("q") == "failcase":
             return httpx.Response(503, text="upstream down")
         return httpx.Response(
@@ -270,3 +272,109 @@ async def test_geocode_search_rbac_caching_and_errors(
             "GEOCODING_UNAVAILABLE",
             fail_res.headers.get("X-Trace-Id"),
         )
+
+
+@pytest.mark.asyncio
+async def test_geocode_reverse_returns_location_and_photon_fallback(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    base_settings = Settings()
+    await _seed_users(base_settings.database_url)
+
+    private_key, jwks = _generate_rsa_jwk_pair()
+    clear_jwks_cache()
+    monkeypatch.setattr("jwt.jwks_client.PyJWKClient.fetch_data", lambda self: jwks)
+
+    from app.features.geocode import service as geo_service
+
+    geo_service.clear_geocode_cache()
+
+    def _mock_handler(request: httpx.Request) -> httpx.Response:
+        lat_param = request.url.params.get("lat", "")
+        if "nominatim" in str(request.url) and lat_param.startswith("3.108"):
+            return httpx.Response(
+                200,
+                json={
+                    "display_name": "Pinnacle Ara Damansara, PJU 1A, Petaling Jaya, Selangor",
+                    "lat": "3.1083",
+                    "lon": "101.5907",
+                    "address": {
+                        "building": "Pinnacle Ara Damansara",
+                        "road": "Jalan PJU 1A/41B",
+                        "suburb": "Ara Damansara",
+                    },
+                },
+            )
+        if "nominatim" in str(request.url) and lat_param.startswith("2.922"):
+            return httpx.Response(429, text="rate limited")
+        if "photon" in str(request.url) and lat_param.startswith("2.922"):
+            return httpx.Response(
+                200,
+                json={
+                    "features": [
+                        {
+                            "geometry": {"coordinates": [101.6368, 2.9225]},
+                            "properties": {
+                                "countrycode": "MY",
+                                "name": "Tamarind Suites",
+                                "street": "Persiaran Multimedia",
+                                "city": "Cyberjaya",
+                            },
+                        }
+                    ]
+                },
+            )
+        return httpx.Response(503, text="unavailable")
+
+    monkeypatch.setattr(
+        geo_service,
+        "_build_async_client",
+        lambda timeout_seconds: httpx.AsyncClient(
+            transport=httpx.MockTransport(_mock_handler),
+            timeout=timeout_seconds,
+        ),
+    )
+
+    settings = base_settings.model_copy(
+        update={
+            "clerk_jwks_url": "https://clerk.test/.well-known/jwks.json",
+            "clerk_issuer": "https://clerk.test",
+            "clerk_audience": "",
+            "nominatim_min_interval_seconds": 0.0,
+        }
+    )
+    app = create_app(settings)
+    agent_token = _sign_token(private_key, sub="clerk_geo_agent1")
+    student_token = _sign_token(private_key, sub="clerk_geo_student")
+
+    transport = ASGITransport(app=app)
+    async with app.router.lifespan_context(app), AsyncClient(
+        transport=transport, base_url="http://testserver"
+    ) as client:
+        assert (
+            await client.get("/api/v1/geocode/reverse?lat=3.1083&lng=101.5907")
+        ).status_code == 401
+        assert (
+            await client.get(
+                "/api/v1/geocode/reverse?lat=3.1083&lng=101.5907",
+                headers={"Authorization": f"Bearer {student_token}"},
+            )
+        ).status_code == 403
+
+        nom_res = await client.get(
+            "/api/v1/geocode/reverse",
+            params={"lat": 3.1083, "lng": 101.5907},
+            headers={"Authorization": f"Bearer {agent_token}"},
+        )
+        assert nom_res.status_code == 200
+        assert nom_res.json()["area"] == "Ara Damansara"
+        assert nom_res.json()["public_address"] == "Pinnacle Ara Damansara, Jalan PJU 1A/41B"
+
+        photon_res = await client.get(
+            "/api/v1/geocode/reverse",
+            params={"lat": 2.9225, "lng": 101.6368},
+            headers={"Authorization": f"Bearer {agent_token}"},
+        )
+        assert photon_res.status_code == 200
+        assert photon_res.json()["area"] == "Cyberjaya"
+        assert "Tamarind Suites" in photon_res.json()["public_address"]

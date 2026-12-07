@@ -13,6 +13,7 @@ TARGETS=(
   app/services/universities
   app/main.py
   tests/test_p1_health.py
+  tests/test_p1_reliability.py
   tests/test_p1_universities.py
   tests/test_p1_geocode_and_property_patch.py
   tests/test_p1_auth.py
