@@ -78,6 +78,23 @@ class PropertyCreate(BaseModel):
     lng: float = Field(ge=-180.0, le=180.0)
 
 
+class PropertyUpdate(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    area: str | None = Field(default=None, min_length=1, max_length=120)
+    public_address: str | None = Field(default=None, min_length=1, max_length=255)
+    address_private: str | None = Field(default=None, min_length=1, max_length=255)
+    lat: float | None = Field(default=None, ge=-90.0, le=90.0)
+    lng: float | None = Field(default=None, ge=-180.0, le=180.0)
+
+    @model_validator(mode="after")
+    def reject_explicit_nulls(self) -> "PropertyUpdate":
+        for field_name in self.model_fields_set:
+            if getattr(self, field_name) is None:
+                raise ValueError(f"{field_name} cannot be null")
+        return self
+
+
 class PropertyOut(BaseModel):
     id: str
     agent_id: str

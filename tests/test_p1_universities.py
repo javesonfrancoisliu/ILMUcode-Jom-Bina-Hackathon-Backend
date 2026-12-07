@@ -139,7 +139,7 @@ async def test_seed_is_idempotent_and_public_list_endpoint_filters() -> None:
     assert everything.status_code == 200
     items = everything.json()
     assert len(items) == len(UNIVERSITY_CATALOG)
-    assert set(items[0].keys()) == {"id", "name", "short_name", "type"}
+    assert set(items[0].keys()) == {"id", "name", "short_name", "type", "lat", "lng"}
     assert "Universiti Malaya" in [item["name"] for item in malaya.json()]
     assert [item["name"] for item in by_short_name.json()] == [
         "Universiti Kebangsaan Malaysia"

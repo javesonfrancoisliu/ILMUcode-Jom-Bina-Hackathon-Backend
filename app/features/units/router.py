@@ -12,6 +12,7 @@ from app.features.units.schemas import (
     PhotoOut,
     PropertyCreate,
     PropertyOut,
+    PropertyUpdate,
     PublicUnitDetail,
     PublicUnitSummary,
     UnitCreate,
@@ -26,6 +27,7 @@ from app.features.units.service import (
     get_public_unit,
     list_agent_units,
     list_public_units,
+    update_property,
     update_unit,
 )
 from app.shared import CursorPage, GenderPolicy, User, get_app_settings, get_db
@@ -73,6 +75,16 @@ async def create_property_route(
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> PropertyOut:
     return await create_property(db, current_user, payload)
+
+
+@units_router.patch("/properties/{property_id}", response_model=PropertyOut)
+async def update_property_route(
+    property_id: str,
+    payload: PropertyUpdate,
+    current_user: Annotated[User, Depends(require_role("agent"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> PropertyOut:
+    return await update_property(db, property_id, current_user.id, payload)
 
 
 @units_router.post("/units", response_model=UnitOut, status_code=201)

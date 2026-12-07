@@ -231,6 +231,11 @@ PATCH  /api/v1/me/agent-profile
 
 GET    /api/v1/units
 GET    /api/v1/units/{unit_id}
+POST   /api/v1/properties
+PATCH  /api/v1/properties/{property_id}
+POST   /api/v1/units
+PATCH  /api/v1/units/{unit_id}
+GET    /api/v1/geocode/search
 GET    /api/v1/agent/units
 GET    /api/v1/agent/dashboard
 
