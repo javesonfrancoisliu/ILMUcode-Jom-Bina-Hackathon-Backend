@@ -1,5 +1,5 @@
 from datetime import date, datetime
-from typing import Annotated
+from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -166,3 +166,38 @@ class AgentDashboardOut(BaseModel):
     published_count: int
     draft_count: int
     listing_limit: int
+
+
+class UnitRoommateOut(BaseModel):
+    student_id: str
+    first_name: str | None
+    university: str
+    same_university: bool
+    budget_fits_unit: bool
+    passes_strict_filters: bool
+    score: int
+    band: Literal["strong", "good", "stretch"]
+    breakdown: dict[str, int]
+    budget_min_sen: int
+    budget_max_sen: int
+    move_in_date: date
+    lease_months: int
+    nationality: str | None = None
+    languages: list[str] = Field(default_factory=list)
+    hobbies: list[str] = Field(default_factory=list)
+    shared_languages: list[str] = Field(default_factory=list)
+    shared_hobbies: list[str] = Field(default_factory=list)
+    sleep: str | None = None
+    cleanliness: int | None = None
+    smoking: bool | None = None
+    match_reasons: list[str] = Field(default_factory=list)
+
+
+class UnitRoommatesOut(BaseModel):
+    unit_id: str
+    unit_title: str | None
+    gender_policy: GenderPolicy
+    profile_ready: bool
+    missing_fields: list[str] = Field(default_factory=list)
+    total_matches: int = 0
+    roommates: list[UnitRoommateOut] = Field(default_factory=list)
