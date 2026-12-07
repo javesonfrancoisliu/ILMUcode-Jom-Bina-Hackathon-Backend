@@ -22,6 +22,7 @@ class ClerkClaims:
     sub: str
     email: str | None
     role: UserRole
+    full_name: str | None = None
 
 
 @lru_cache(maxsize=8)
@@ -48,6 +49,25 @@ def clear_jwks_cache() -> None:
     _get_jwk_client.cache_clear()
     with _locks_guard:
         _jwks_locks.clear()
+
+
+def _extract_full_name(payload: dict[str, object]) -> str | None:
+    raw_name = payload.get("name")
+    if isinstance(raw_name, str) and raw_name.strip():
+        return raw_name.strip()[:120]
+    first = payload.get("first_name") or payload.get("given_name")
+    last = payload.get("last_name") or payload.get("family_name")
+    parts = [
+        part.strip()
+        for part in (first, last)
+        if isinstance(part, str) and part.strip()
+    ]
+    if parts:
+        return " ".join(parts)[:120]
+    username = payload.get("username")
+    if isinstance(username, str) and username.strip():
+        return username.strip()[:120]
+    return None
 
 
 def _extract_role(payload: dict[str, object]) -> UserRole:
@@ -141,4 +161,5 @@ async def verify_clerk_token(token: str, settings: Settings) -> ClerkClaims:
         sub=sub.strip(),
         email=email,
         role=_extract_role(payload),
+        full_name=_extract_full_name(payload),
     )

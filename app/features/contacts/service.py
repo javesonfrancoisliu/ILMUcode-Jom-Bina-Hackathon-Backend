@@ -25,7 +25,7 @@ from app.models import (
     Unit,
     User,
 )
-from app.shared import AppError, CursorPage, Settings, utcnow
+from app.shared import AppError, CursorPage, Settings, format_user_display_name, utcnow
 
 CONTACT_COOLDOWN_DAYS = 30
 
@@ -256,7 +256,7 @@ def _inbox_item(
         unit_title=unit.title,
         rent_sen=unit.rent_sen,
         share_phone=request.share_phone,
-        student_name=student.full_name,
+        student_name=format_user_display_name(student.full_name, student.email),
         student_university=profile.university if profile is not None else None,
         student_phone=(profile.phone if profile is not None and request.share_phone else None),
         created_at=request.created_at,

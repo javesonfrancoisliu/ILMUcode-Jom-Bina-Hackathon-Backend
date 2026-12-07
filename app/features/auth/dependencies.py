@@ -61,6 +61,7 @@ async def get_current_user(
                 clerk_user_id=claims.sub,
                 role=claims.role,
                 email=resolved_email,
+                full_name=claims.full_name,
                 status="active",
             )
             auth_db.add(user)
@@ -140,6 +141,10 @@ async def get_current_user(
             )
         if claims.role == "admin" and user.role != "admin":
             user.role = "admin"
+            await auth_db.commit()
+            await auth_db.refresh(user)
+        if claims.full_name and not (user.full_name and user.full_name.strip()):
+            user.full_name = claims.full_name
             await auth_db.commit()
             await auth_db.refresh(user)
         if claims.email and user.email.endswith("@users.clerk.local"):

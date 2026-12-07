@@ -14,6 +14,9 @@ from app.features.inquiries.schemas import (
     AgentInquiryOut,
     AgentQuotaOut,
     InquiryCreate,
+    InquiryMessageCreate,
+    InquiryMessageOut,
+    InquiryMessageRole,
     InquiryOut,
     InquiryStatus,
     QuoteCreate,
@@ -26,6 +29,7 @@ from app.models import (
     AgentProfile,
     CreditEntry,
     Inquiry,
+    InquiryMessage,
     Plan,
     Property,
     Quote,
@@ -34,7 +38,13 @@ from app.models import (
     Unit,
     User,
 )
-from app.shared import AppError, CursorPage, get_settings, utcnow
+from app.shared import (
+    AppError,
+    CursorPage,
+    format_user_display_name,
+    get_settings,
+    utcnow,
+)
 
 FREE_PLAN_ID = "free"
 DEFAULT_QUOTE_ALLOWANCE = 10
@@ -224,6 +234,42 @@ def _to_student_quote(quote: Quote | None) -> StudentQuoteOut | None:
     )
 
 
+async def _load_messages(
+    db: AsyncSession,
+    inquiry_ids: list[str],
+) -> dict[str, list[InquiryMessageOut]]:
+    grouped: dict[str, list[InquiryMessageOut]] = {}
+    if not inquiry_ids:
+        return grouped
+    stmt = (
+        select(InquiryMessage, User, AgentProfile)
+        .join(User, User.id == InquiryMessage.sender_id)
+        .outerjoin(AgentProfile, AgentProfile.user_id == User.id)
+        .where(InquiryMessage.inquiry_id.in_(inquiry_ids))
+        .order_by(InquiryMessage.created_at.asc(), InquiryMessage.id.asc())
+    )
+    rows = (await db.execute(stmt)).all()
+    for message, sender, agent_profile in rows:
+        if message.sender_role == "agent":
+            sender_name = (
+                (agent_profile.display_name or agent_profile.agency_name)
+                if agent_profile is not None
+                else None
+            ) or format_user_display_name(sender.full_name, sender.email, "RentAja Agent")
+        else:
+            sender_name = format_user_display_name(sender.full_name, sender.email)
+        grouped.setdefault(message.inquiry_id, []).append(
+            InquiryMessageOut(
+                message_id=message.id,
+                sender_role=cast(InquiryMessageRole, message.sender_role),
+                sender_name=sender_name,
+                body=message.body,
+                created_at=message.created_at,
+            )
+        )
+    return grouped
+
+
 async def list_student_inquiries(
     db: AsyncSession,
     *,
@@ -251,7 +297,9 @@ async def list_student_inquiries(
     rows = (await db.execute(stmt)).all()
     has_more = len(rows) > limit
     page = rows[:limit]
-    latest_quotes = await _load_latest_quotes(db, [row[0].id for row in page])
+    inquiry_ids = [row[0].id for row in page]
+    latest_quotes = await _load_latest_quotes(db, inquiry_ids)
+    messages_by_inquiry = await _load_messages(db, inquiry_ids)
 
     items = [
         StudentInquiryOut(
@@ -267,6 +315,7 @@ async def list_student_inquiries(
             status=cast(InquiryStatus, inquiry.status),
             created_at=inquiry.created_at,
             quote=_to_student_quote(latest_quotes.get(inquiry.id)),
+            messages=messages_by_inquiry.get(inquiry.id, []),
         )
         for inquiry, unit, property_record, agent_profile in page
     ]
@@ -307,7 +356,9 @@ async def list_agent_inquiries(
     rows = (await db.execute(stmt)).all()
     has_more = len(rows) > limit
     page = rows[:limit]
-    latest_quotes = await _load_latest_quotes(db, [row[0].id for row in page])
+    inquiry_ids = [row[0].id for row in page]
+    latest_quotes = await _load_latest_quotes(db, inquiry_ids)
+    messages_by_inquiry = await _load_messages(db, inquiry_ids)
 
     items = [
         AgentInquiryOut(
@@ -316,7 +367,7 @@ async def list_agent_inquiries(
             unit_title=unit.title,
             rent_sen=unit.rent_sen,
             student_id=student.id,
-            student_name=student.full_name,
+            student_name=format_user_display_name(student.full_name, student.email),
             student_university=profile.university if profile is not None else None,
             intent=inquiry.intent,
             message=inquiry.message,
@@ -328,6 +379,7 @@ async def list_agent_inquiries(
                 if inquiry.id in latest_quotes
                 else None
             ),
+            messages=messages_by_inquiry.get(inquiry.id, []),
         )
         for inquiry, unit, student, profile in page
     ]
@@ -427,4 +479,73 @@ async def create_quote(
         expires_at=quote.expires_at,
         created_at=quote.created_at,
         credits_remaining=remaining - 1,
+    )
+
+
+async def create_inquiry_message(
+    db: AsyncSession,
+    sender: User,
+    inquiry_id: str,
+    payload: InquiryMessageCreate,
+) -> InquiryMessageOut:
+    row = (
+        await db.execute(
+            select(Inquiry, Property)
+            .join(Unit, Unit.id == Inquiry.unit_id)
+            .join(Property, Property.id == Unit.property_id)
+            .where(Inquiry.id == inquiry_id)
+        )
+    ).first()
+    if row is None:
+        raise AppError(
+            status_code=404,
+            code="NOT_FOUND",
+            message="Inquiry not found.",
+        )
+    inquiry, property_record = row
+
+    is_owning_agent = sender.role == "agent" and property_record.agent_id == sender.id
+    is_inquiry_student = sender.role == "student" and inquiry.student_id == sender.id
+    if not (is_owning_agent or is_inquiry_student):
+        raise AppError(
+            status_code=404,
+            code="NOT_FOUND",
+            message="Inquiry not found.",
+        )
+
+    if inquiry.status == "closed":
+        raise AppError(
+            status_code=409,
+            code="CONVERSATION_CLOSED",
+            message="This inquiry is closed and can no longer receive replies.",
+        )
+
+    sender_role: InquiryMessageRole = "agent" if is_owning_agent else "student"
+    reply = InquiryMessage(
+        inquiry_id=inquiry.id,
+        sender_id=sender.id,
+        sender_role=sender_role,
+        body=payload.body,
+    )
+    db.add(reply)
+    inquiry.updated_at = utcnow()
+    await db.commit()
+    await db.refresh(reply)
+
+    if sender_role == "agent":
+        agent_profile = await db.get(AgentProfile, sender.id)
+        sender_name = (
+            (agent_profile.display_name or agent_profile.agency_name)
+            if agent_profile is not None
+            else None
+        ) or format_user_display_name(sender.full_name, sender.email, "RentAja Agent")
+    else:
+        sender_name = format_user_display_name(sender.full_name, sender.email)
+
+    return InquiryMessageOut(
+        message_id=reply.id,
+        sender_role=sender_role,
+        sender_name=sender_name,
+        body=reply.body,
+        created_at=reply.created_at,
     )

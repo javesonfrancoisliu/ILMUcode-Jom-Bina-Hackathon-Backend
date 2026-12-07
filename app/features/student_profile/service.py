@@ -35,6 +35,8 @@ async def update_student_profile(
     """Apply a partial student-profile update and validate budget order."""
     profile = await get_or_create_student_profile(db, user)
     changes = payload.model_dump(exclude_unset=True)
+    full_name_update = changes.pop("full_name", None)
+    db_user = await db.get(User, user.id) if "full_name" in payload.model_fields_set else None
     for field, value in changes.items():
         if field in ("prefs", "matchable") and value is None:
             continue
@@ -58,7 +60,10 @@ async def update_student_profile(
             message="budget_min must be less than or equal to budget_max.",
             details={"budget_min": profile.budget_min, "budget_max": profile.budget_max},
         )
-    if changes:
+    if db_user is not None and full_name_update is not None:
+        db_user.full_name = full_name_update
+        user.full_name = full_name_update
+    if changes or (db_user is not None and full_name_update is not None):
         profile.updated_at = utcnow()
         await db.commit()
         await db.refresh(profile)

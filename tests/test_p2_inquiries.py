@@ -532,3 +532,107 @@ async def test_student_list_inquiries_and_quotes(
         assert agent2_item["agent_name"] == "Mei Lin"
         assert agent2_item["status"] == "open"
         assert agent2_item["quote"] is None
+
+
+async def test_inquiry_messages_and_student_display_name(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clear_jwks_cache()
+    base_url = Settings().database_url
+    await _postgres_or_skip(base_url)
+    ids = await _seed(base_url)
+
+    engine, session_maker = create_engine_and_sessionmaker(base_url)
+    try:
+        async with session_maker() as session, session.begin():
+            user = await session.get(User, ids["student1"])
+            assert user is not None
+            user.full_name = None
+            user.email = "amikomaggy@student.um.edu.my"
+    finally:
+        await engine.dispose()
+
+    private_key, jwks_payload = _generate_rsa_jwk_pair()
+    monkeypatch.setattr("jwt.jwks_client.PyJWKClient.fetch_data", lambda self: jwks_payload)
+    student1 = _auth(private_key, "p2_student_1")
+    student2 = _auth(private_key, "p2_student_2")
+    agent1 = _auth(private_key, "p2_agent_1")
+    agent2 = _auth(private_key, "p2_agent_2")
+
+    app = create_app(settings=_app_settings(base_url))
+    async with (
+        app.router.lifespan_context(app),
+        AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client,
+    ):
+        created = await client.post(
+            "/api/v1/inquiries",
+            headers=student1,
+            json={"unit_id": ids["unit_published"], "intent": "ask", "message": "Hellooo"},
+        )
+        assert created.status_code == 201
+        inq_id = created.json()["inquiry_id"]
+
+        agent_list = await client.get("/api/v1/agent/inquiries", headers=agent1)
+        assert agent_list.status_code == 200
+        first = agent_list.json()["data"][0]
+        assert first["student_name"] == "amikomaggy"
+
+        prof_update = await client.put(
+            "/api/v1/me/profile",
+            headers=student1,
+            json={"full_name": "Amiko Maggy"},
+        )
+        assert prof_update.status_code == 200
+        assert prof_update.json()["full_name"] == "Amiko Maggy"
+
+        quota_before = (await client.get("/api/v1/agent/quota", headers=agent1)).json()
+
+        reply = await client.post(
+            f"/api/v1/inquiries/{inq_id}/messages",
+            headers=agent1,
+            json={"body": "Hi Amiko, room is available for viewing at 3pm."},
+        )
+        assert reply.status_code == 201
+        reply_body = reply.json()
+        assert reply_body["sender_role"] == "agent"
+        assert reply_body["sender_name"] == "Faizal Properties"
+        assert reply_body["body"] == "Hi Amiko, room is available for viewing at 3pm."
+
+        quota_after = (await client.get("/api/v1/agent/quota", headers=agent1)).json()
+        assert quota_after["credits_remaining"] == quota_before["credits_remaining"]
+
+        student_followup = await client.post(
+            f"/api/v1/inquiries/{inq_id}/messages",
+            headers=student1,
+            json={"body": "Great, see you at 3pm!"},
+        )
+        assert student_followup.status_code == 201
+        assert student_followup.json()["sender_role"] == "student"
+
+        assert (
+            await client.post(
+                f"/api/v1/inquiries/{inq_id}/messages",
+                headers=student2,
+                json={"body": "Hijack attempt"},
+            )
+        ).status_code == 404
+        assert (
+            await client.post(
+                f"/api/v1/inquiries/{inq_id}/messages",
+                headers=agent2,
+                json={"body": "Wrong agent"},
+            )
+        ).status_code == 404
+
+        agent_after = await client.get("/api/v1/agent/inquiries", headers=agent1)
+        assert agent_after.status_code == 200
+        updated_item = agent_after.json()["data"][0]
+        assert updated_item["student_name"] == "Amiko Maggy"
+        assert [msg["body"] for msg in updated_item["messages"]] == [
+            "Hi Amiko, room is available for viewing at 3pm.",
+            "Great, see you at 3pm!",
+        ]
+
+        student_after = await client.get("/api/v1/inquiries", headers=student1)
+        assert student_after.status_code == 200
+        assert len(student_after.json()["data"][0]["messages"]) == 2

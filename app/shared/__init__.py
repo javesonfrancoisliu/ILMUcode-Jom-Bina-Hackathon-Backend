@@ -2,6 +2,7 @@
 
 from app.shared.config import Settings, get_app_settings, get_settings
 from app.shared.db import create_engine_and_sessionmaker, get_db
+from app.shared.display import format_user_display_name
 from app.shared.errors import (
     AppError,
     ErrorEnvelope,
@@ -16,6 +17,7 @@ from app.shared.models import (
     CreditEntry,
     GenderPolicy,
     Inquiry,
+    InquiryMessage,
     MatchBundle,
     MatchRun,
     Plan,
@@ -45,6 +47,7 @@ __all__ = [
     "ErrorEnvelope",
     "GenderPolicy",
     "Inquiry",
+    "InquiryMessage",
     "MatchBundle",
     "MatchRun",
     "Plan",
@@ -63,6 +66,7 @@ __all__ = [
     "configure_logging",
     "create_engine_and_sessionmaker",
     "error_response",
+    "format_user_display_name",
     "get_app_settings",
     "get_db",
     "get_settings",
