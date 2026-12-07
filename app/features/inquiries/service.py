@@ -19,8 +19,11 @@ from app.features.inquiries.schemas import (
     QuoteCreate,
     QuoteOut,
     QuoteStatus,
+    StudentInquiryOut,
+    StudentQuoteOut,
 )
 from app.models import (
+    AgentProfile,
     CreditEntry,
     Inquiry,
     Plan,
@@ -31,7 +34,7 @@ from app.models import (
     Unit,
     User,
 )
-from app.shared import AppError, CursorPage, utcnow
+from app.shared import AppError, CursorPage, get_settings, utcnow
 
 FREE_PLAN_ID = "free"
 DEFAULT_QUOTE_ALLOWANCE = 10
@@ -93,7 +96,10 @@ async def _resolve_plan(db: AsyncSession, agent_id: str) -> tuple[str, int]:
     allowance = await db.scalar(
         select(Plan.quote_allowance).where(Plan.id == FREE_PLAN_ID)
     )
-    return FREE_PLAN_ID, int(allowance if allowance is not None else DEFAULT_QUOTE_ALLOWANCE)
+    default_allowance = int(
+        getattr(get_settings(), "free_quote_allowance", DEFAULT_QUOTE_ALLOWANCE)
+    )
+    return FREE_PLAN_ID, int(allowance if allowance is not None else default_allowance)
 
 
 async def _credit_balance(db: AsyncSession, agent_id: str, allowance: int) -> int:
@@ -183,6 +189,95 @@ async def create_inquiry(
     )
 
 
+async def _load_latest_quotes(
+    db: AsyncSession,
+    inquiry_ids: list[str],
+) -> dict[str, Quote]:
+    latest_quotes: dict[str, Quote] = {}
+    if not inquiry_ids:
+        return latest_quotes
+    quotes = (
+        await db.scalars(
+            select(Quote)
+            .where(Quote.inquiry_id.in_(inquiry_ids))
+            .order_by(Quote.created_at.desc(), Quote.id.desc())
+        )
+    ).all()
+    for quote in quotes:
+        latest_quotes.setdefault(quote.inquiry_id, quote)
+    return latest_quotes
+
+
+def _to_student_quote(quote: Quote | None) -> StudentQuoteOut | None:
+    if quote is None:
+        return None
+    return StudentQuoteOut(
+        quote_id=quote.id,
+        status=cast(QuoteStatus, quote.status),
+        rent_sen=quote.rent_sen,
+        deposit_sen=quote.deposit_sen,
+        move_in=quote.move_in,
+        includes=quote.includes,
+        note=quote.note,
+        expires_at=quote.expires_at,
+        created_at=quote.created_at,
+    )
+
+
+async def list_student_inquiries(
+    db: AsyncSession,
+    *,
+    student_id: str,
+    limit: int = 20,
+    cursor: str | None = None,
+) -> CursorPage[StudentInquiryOut]:
+    stmt = (
+        select(Inquiry, Unit, Property, AgentProfile)
+        .join(Unit, Unit.id == Inquiry.unit_id)
+        .join(Property, Property.id == Unit.property_id)
+        .join(AgentProfile, AgentProfile.user_id == Property.agent_id)
+        .where(Inquiry.student_id == student_id)
+    )
+    if cursor:
+        created_at, item_id = _decode_cursor(cursor)
+        stmt = stmt.where(
+            or_(
+                Inquiry.created_at < created_at,
+                and_(Inquiry.created_at == created_at, Inquiry.id < item_id),
+            )
+        )
+    stmt = stmt.order_by(Inquiry.created_at.desc(), Inquiry.id.desc()).limit(limit + 1)
+
+    rows = (await db.execute(stmt)).all()
+    has_more = len(rows) > limit
+    page = rows[:limit]
+    latest_quotes = await _load_latest_quotes(db, [row[0].id for row in page])
+
+    items = [
+        StudentInquiryOut(
+            inquiry_id=inquiry.id,
+            unit_id=unit.id,
+            unit_title=unit.title,
+            unit_area=property_record.area,
+            unit_rent_sen=unit.rent_sen,
+            agent_id=property_record.agent_id,
+            agent_name=agent_profile.display_name or agent_profile.agency_name,
+            intent=inquiry.intent,
+            message=inquiry.message,
+            status=cast(InquiryStatus, inquiry.status),
+            created_at=inquiry.created_at,
+            quote=_to_student_quote(latest_quotes.get(inquiry.id)),
+        )
+        for inquiry, unit, property_record, agent_profile in page
+    ]
+    next_cursor = (
+        _encode_cursor(page[-1][0].created_at, page[-1][0].id)
+        if has_more and page
+        else None
+    )
+    return CursorPage[StudentInquiryOut](data=items, next_cursor=next_cursor)
+
+
 async def list_agent_inquiries(
     db: AsyncSession,
     *,
@@ -212,18 +307,7 @@ async def list_agent_inquiries(
     rows = (await db.execute(stmt)).all()
     has_more = len(rows) > limit
     page = rows[:limit]
-    inquiry_ids = [row[0].id for row in page]
-    latest_quotes: dict[str, Quote] = {}
-    if inquiry_ids:
-        quotes = (
-            await db.scalars(
-                select(Quote)
-                .where(Quote.inquiry_id.in_(inquiry_ids))
-                .order_by(Quote.created_at.desc())
-            )
-        ).all()
-        for quote in quotes:
-            latest_quotes.setdefault(quote.inquiry_id, quote)
+    latest_quotes = await _load_latest_quotes(db, [row[0].id for row in page])
 
     items = [
         AgentInquiryOut(

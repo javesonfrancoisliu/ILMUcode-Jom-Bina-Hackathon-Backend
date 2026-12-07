@@ -593,3 +593,37 @@ async def test_billing_plan_counts_published_units_and_enforces_agent_role(
             "used": 4,
             "quote_allowance": 10,
         }
+
+
+async def test_billing_plan_uses_configured_free_quote_allowance(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clear_jwks_cache()
+    base_settings = Settings()
+    await _seed_admin_billing_fixture(base_settings.database_url)
+
+    private_key, jwks_payload = _generate_rsa_jwk_pair()
+    monkeypatch.setattr("jwt.jwks_client.PyJWKClient.fetch_data", lambda self: jwks_payload)
+
+    settings = Settings(
+        database_url=base_settings.database_url,
+        clerk_jwks_url="https://clerk.test/.well-known/jwks.json",
+        clerk_issuer="https://clerk.test",
+        free_quote_allowance=25,
+    )
+    app = create_app(settings=settings)
+    agent_token = _sign_token(private_key, sub="seed_agent_01")
+
+    async with (
+        app.router.lifespan_context(app),
+        AsyncClient(
+            transport=ASGITransport(app=app),
+            base_url="http://test",
+        ) as client,
+    ):
+        plan_res = await client.get(
+            "/api/v1/billing/plan",
+            headers={"Authorization": f"Bearer {agent_token}"},
+        )
+        assert plan_res.status_code == 200
+        assert plan_res.json()["quote_allowance"] == 25

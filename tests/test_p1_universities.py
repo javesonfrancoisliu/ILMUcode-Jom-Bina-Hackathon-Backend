@@ -69,10 +69,10 @@ def test_catalog_lists_every_public_university_and_valid_types() -> None:
 
 def test_catalog_coordinates_are_paired_and_inside_malaysia() -> None:
     for entry in UNIVERSITY_CATALOG:
-        assert (entry.lat is None) == (entry.lng is None)
-        if entry.lat is not None and entry.lng is not None:
-            assert 0.8 <= entry.lat <= 7.5
-            assert 99.0 <= entry.lng <= 119.5
+        assert entry.lat is not None
+        assert entry.lng is not None
+        assert 0.8 <= entry.lat <= 7.5
+        assert 99.0 <= entry.lng <= 119.5
 
 
 def _resolved_name(directory: UniversityDirectory, typed: str | None) -> str | None:
@@ -182,5 +182,62 @@ async def test_student_profile_update_stores_canonical_university_name() -> None
             assert directory.resolve("Universiti Malaya") is not None
             await session.delete(user)
             await session.commit()
+    finally:
+        await engine.dispose()
+
+
+async def test_migration_0007_backfills_missing_coordinates_idempotently() -> None:
+    import subprocess
+    import sys
+
+    from sqlalchemy import update
+
+    from app.models.university import University
+
+    settings = Settings()
+    engine, session_maker = create_engine_and_sessionmaker(settings.database_url)
+    try:
+        async with session_maker() as session, session.begin():
+            await seed_university_catalog(session)
+            await session.execute(
+                update(University)
+                .where(University.id == "usm")
+                .values(lat=None, lng=None)
+            )
+            await session.execute(
+                update(University)
+                .where(University.id == "um")
+                .values(lat=3.9999, lng=101.9999)
+            )
+
+        subprocess.run(
+            [sys.executable, "-m", "alembic", "downgrade", "0006_universities"],
+            check=True,
+        )
+        subprocess.run(
+            [sys.executable, "-m", "alembic", "upgrade", "head"],
+            check=True,
+        )
+        subprocess.run(
+            [sys.executable, "-m", "alembic", "upgrade", "head"],
+            check=True,
+        )
+
+        async with session_maker() as session:
+            usm = await session.get(University, "usm")
+            assert usm is not None
+            assert usm.lat is not None
+            assert usm.lng is not None
+            um = await session.get(University, "um")
+            assert um is not None
+            assert float(um.lat or 0) == pytest.approx(3.9999, abs=1e-4)
+            assert float(um.lng or 0) == pytest.approx(101.9999, abs=1e-4)
+
+        async with session_maker() as session, session.begin():
+            await session.execute(
+                update(University)
+                .where(University.id == "um")
+                .values(lat=3.1209, lng=101.6538)
+            )
     finally:
         await engine.dispose()

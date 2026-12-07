@@ -267,3 +267,51 @@ async def test_chat_remembers_units_and_is_multi_turn(
             assert count == 6
     finally:
         await engine.dispose()
+
+
+async def test_chat_passes_configured_max_tokens(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.services.matching.chat import chat_with_llm
+    from tests.helpers import make_profile, make_unit
+
+    observed_max_tokens: list[int] = []
+
+    async def fake_complete(
+        self: object,
+        messages: list[dict[str, object]],
+        tools: object = None,
+        response_format: object = None,
+        max_tokens: int = 1400,
+    ) -> _FakeResponse:
+        observed_max_tokens.append(max_tokens)
+        return _FakeResponse(
+            json.dumps(
+                {
+                    "reply": "Unit un_a costs RM680.",
+                    "suggestions": [],
+                    "citations": ["un_a"],
+                }
+            )
+        )
+
+    monkeypatch.setattr(
+        "app.services.matching.llm.DeepSeekClient.complete",
+        fake_complete,
+    )
+    context = {
+        "profile": make_profile().model_dump(mode="json"),
+        "units": [make_unit("un_a").model_dump(mode="json")],
+        "roommates": [],
+        "bundles": [{"unit_id": "un_a", "why": "", "tradeoffs": [], "verify_next": []}],
+    }
+    settings = Settings(
+        match_agent_enabled=True,
+        ilmu_api_key="",
+        deepseek_api_key="sk-test",
+        chat_max_tokens=512,
+    )
+    output, _, error = await chat_with_llm(context, [], "How much is Room A?", settings)
+    assert error is None
+    assert output is not None
+    assert observed_max_tokens == [512]

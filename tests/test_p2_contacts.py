@@ -578,3 +578,55 @@ async def test_get_active_unit_contact_request_reveal_and_cooldown(
             headers=student2,
         )
         assert expired.status_code == 404
+
+
+async def test_contact_request_uses_configured_daily_limit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clear_jwks_cache()
+    base_url = Settings().database_url
+    await _postgres_or_skip(base_url)
+    ids = await _seed(base_url)
+
+    engine, session_maker = create_engine_and_sessionmaker(base_url)
+    try:
+        async with session_maker() as session, session.begin():
+            now = utcnow()
+            for _ in range(2):
+                session.add(
+                    ContactRequest(
+                        student_id=ids["student3"],
+                        agent_id=ids["agent1"],
+                        unit_id=ids["unit_cap_a"],
+                        share_phone=False,
+                        status="new",
+                        created_at=now,
+                    )
+                )
+    finally:
+        await engine.dispose()
+
+    private_key, jwks_payload = _generate_rsa_jwk_pair()
+    monkeypatch.setattr("jwt.jwks_client.PyJWKClient.fetch_data", lambda self: jwks_payload)
+    student3 = {"Authorization": f"Bearer {_sign_token(private_key, sub='p2_student_3')}"}
+
+    settings = Settings(
+        database_url=base_url,
+        clerk_jwks_url="https://clerk.test/.well-known/jwks.json",
+        clerk_issuer="https://clerk.test",
+        contact_requests_enabled=True,
+        daily_contact_limit=2,
+    )
+    app = create_app(settings=settings)
+    async with (
+        app.router.lifespan_context(app),
+        AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client,
+    ):
+        limited = await client.post(
+            f"/api/v1/units/{ids['unit_cap_b']}/contact-request",
+            headers=student3,
+            json={},
+        )
+        assert limited.status_code == 429
+        assert limited.json()["code"] == "DAILY_LIMIT_REACHED"
+        assert limited.json()["details"] == {"limit": 2}

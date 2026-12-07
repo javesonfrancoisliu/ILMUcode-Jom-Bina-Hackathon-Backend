@@ -8,6 +8,8 @@ from app.features.inquiries.schemas import (
     InquiryOut,
     QuoteCreate,
     QuoteOut,
+    StudentInquiryOut,
+    StudentQuoteOut,
 )
 
 __all__ = [
@@ -17,5 +19,7 @@ __all__ = [
     "InquiryOut",
     "QuoteCreate",
     "QuoteOut",
+    "StudentInquiryOut",
+    "StudentQuoteOut",
     "inquiry_router",
 ]

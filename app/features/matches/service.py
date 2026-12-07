@@ -11,10 +11,13 @@ from app.services.matching.schemas import AgentSummary, Band, BundleResult
 from app.services.matching.service import missing_questions, relaxation_suggestions
 from app.shared import utcnow
 
-REUSE_COMPLETE_RUN_FOR = timedelta(hours=24)
 
-
-async def find_reusable_run(db: AsyncSession, student_id: str) -> MatchRun | None:
+async def find_reusable_run(
+    db: AsyncSession,
+    student_id: str,
+    *,
+    reuse_hours: int = 24,
+) -> MatchRun | None:
     """Return a recent reusable run for this student, if any."""
     in_flight = await db.scalar(
         select(MatchRun)
@@ -27,8 +30,10 @@ async def find_reusable_run(db: AsyncSession, student_id: str) -> MatchRun | Non
     )
     if in_flight is not None:
         return in_flight
+    if reuse_hours <= 0:
+        return None
 
-    cutoff = utcnow() - REUSE_COMPLETE_RUN_FOR
+    cutoff = utcnow() - timedelta(hours=reuse_hours)
     recent: MatchRun | None = await db.scalar(
         select(MatchRun)
         .where(

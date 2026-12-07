@@ -38,6 +38,7 @@ class Settings(BaseSettings):
     cors_origins: Annotated[list[str], NoDecode] = ["http://localhost:3000"]
 
     free_listing_limit: int = Field(default=5, ge=1)
+    free_quote_allowance: int = Field(default=10, ge=1)
 
     ilmu_api_key: str = ""
     ilmu_base_url: str = "https://api.ilmu.ai/v1"
@@ -53,14 +54,17 @@ class Settings(BaseSettings):
     match_top_units: int = 8
     match_top_roommates: int = 12
     match_max_bundles: int = 3
+    match_reuse_hours: int = Field(default=24, ge=0)
 
     chat_timeout_seconds: int = 30
     chat_max_tool_calls: int = 3
     chat_max_history: int = 12
     chat_max_reply_chars: int = 800
     chat_max_messages_per_session: int = 50
+    chat_max_tokens: int = Field(default=900, ge=256)
 
     contact_requests_enabled: bool = True
+    daily_contact_limit: int = Field(default=10, ge=1)
 
     resend_api_key: str = ""
     notification_from_email: str = "RentAja <notifications@rentaja.app>"
