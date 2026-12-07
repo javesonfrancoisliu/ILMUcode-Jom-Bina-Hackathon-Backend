@@ -25,8 +25,11 @@ from app.features.units.schemas import (
     PublicUnitSummary,
     UnitCreate,
     UnitOut,
+    UnitRoommateOut,
+    UnitRoommatesOut,
     UnitUpdate,
 )
+from app.services.matching.unit_roommates import rank_roommates_for_unit
 from app.services.universities import load_directory
 from app.shared import AgentProfile, AppError, CursorPage, GenderPolicy, UnitStatus, User, new_id
 
@@ -311,6 +314,63 @@ async def get_public_unit(db: AsyncSession, unit_id: str) -> PublicUnitDetail:
         photos_by_unit.get(unit.id, []),
     )
     return PublicUnitDetail(**summary.model_dump())
+
+
+async def list_unit_roommates(
+    db: AsyncSession,
+    *,
+    unit_id: str,
+    viewer_user: User,
+    limit: int = 6,
+) -> UnitRoommatesOut:
+    unit = await db.scalar(
+        select(Unit)
+        .join(Property, Property.id == Unit.property_id)
+        .where(Unit.id == unit_id, Unit.status == "published")
+    )
+    if unit is None:
+        raise AppError(status_code=404, code="NOT_FOUND", message="Unit not found.")
+    result = await rank_roommates_for_unit(
+        db,
+        viewer_user=viewer_user,
+        unit=unit,
+        limit=limit,
+    )
+    return UnitRoommatesOut(
+        unit_id=unit.id,
+        unit_title=unit.title,
+        gender_policy=cast(GenderPolicy, unit.gender_policy),
+        profile_ready=result.profile_ready,
+        missing_fields=result.missing_fields,
+        total_matches=result.total_matches,
+        roommates=[
+            UnitRoommateOut(
+                student_id=item.student_id,
+                first_name=item.first_name,
+                university=item.university,
+                same_university=item.same_university,
+                budget_fits_unit=item.budget_fits_unit,
+                passes_strict_filters=item.passes_strict_filters,
+                score=item.score,
+                band=item.band,
+                breakdown=item.breakdown,
+                budget_min_sen=item.budget_min_sen,
+                budget_max_sen=item.budget_max_sen,
+                move_in_date=item.move_in_date,
+                lease_months=item.lease_months,
+                nationality=item.nationality,
+                languages=item.languages,
+                hobbies=item.hobbies,
+                shared_languages=item.shared_languages,
+                shared_hobbies=item.shared_hobbies,
+                sleep=item.sleep,
+                cleanliness=item.cleanliness,
+                smoking=item.smoking,
+                match_reasons=item.match_reasons,
+            )
+            for item in result.roommates
+        ],
+    )
 
 
 async def _ensure_agent_profile(db: AsyncSession, agent_user: User) -> AgentProfile:

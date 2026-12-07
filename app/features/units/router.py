@@ -17,6 +17,7 @@ from app.features.units.schemas import (
     PublicUnitSummary,
     UnitCreate,
     UnitOut,
+    UnitRoommatesOut,
     UnitUpdate,
 )
 from app.features.units.service import (
@@ -27,6 +28,7 @@ from app.features.units.service import (
     get_public_unit,
     list_agent_units,
     list_public_units,
+    list_unit_roommates,
     update_property,
     update_unit,
 )
@@ -66,6 +68,21 @@ async def get_public_unit_route(
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> PublicUnitDetail:
     return await get_public_unit(db, unit_id)
+
+
+@units_router.get("/units/{unit_id}/roommates", response_model=UnitRoommatesOut)
+async def get_unit_roommates_route(
+    unit_id: str,
+    current_user: Annotated[User, Depends(require_role("student"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    limit: Annotated[int, Query(ge=1, le=20)] = 6,
+) -> UnitRoommatesOut:
+    return await list_unit_roommates(
+        db,
+        unit_id=unit_id,
+        viewer_user=current_user,
+        limit=limit,
+    )
 
 
 @units_router.post("/properties", response_model=PropertyOut, status_code=201)

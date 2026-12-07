@@ -9,7 +9,7 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
 from httpx import ASGITransport, AsyncClient
 from jwt.algorithms import RSAAlgorithm
-from sqlalchemy import text
+from sqlalchemy import select, text
 
 from app.features.auth import clear_jwks_cache
 from app.features.units import get_owned_property, get_owned_unit
@@ -19,6 +19,7 @@ from app.shared import (
     AppError,
     Property,
     Settings,
+    StudentProfile,
     Unit,
     UnitPhoto,
     User,
@@ -706,3 +707,242 @@ async def test_agent_crud_photos_dashboard_ownership_and_guards(
             assert unit_exc.value.code == "NOT_FOUND"
     finally:
         await engine.dispose()
+
+
+async def test_unit_roommates_endpoint_filters_scores_and_preserves_privacy(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clear_jwks_cache()
+    base_settings = Settings()
+    ids = await _seed_units_fixture(base_settings.database_url)
+    private_key, jwks_payload = _generate_rsa_jwk_pair()
+    monkeypatch.setattr("jwt.jwks_client.PyJWKClient.fetch_data", lambda self: jwks_payload)
+    student_viewer_token = _sign_token(private_key, sub="seed_student_01")
+    agent_token = _sign_token(private_key, sub="seed_agent_01")
+
+    engine, session_maker = create_engine_and_sessionmaker(base_settings.database_url)
+    try:
+        async with session_maker() as session, session.begin():
+            viewer_user = await session.scalar(
+                select(User).where(User.clerk_user_id == "seed_student_01")
+            )
+            assert viewer_user is not None
+            viewer_user_id = viewer_user.id
+            viewer_profile = StudentProfile(
+                user_id=viewer_user_id,
+                university=None,
+                matchable=True,
+            )
+            peer_exact_id = new_id("usr")
+            peer_fallback_id = new_id("usr")
+            peer_wrong_gender_id = new_id("usr")
+            peer_unmatchable_id = new_id("usr")
+            session.add_all(
+                [
+                    viewer_profile,
+                    User(
+                        id=peer_exact_id,
+                        clerk_user_id="rm_exact",
+                        role="student",
+                        email="nurul.room@student.demo",
+                        full_name="Nurul Aisyah",
+                        status="active",
+                    ),
+                    User(
+                        id=peer_fallback_id,
+                        clerk_user_id="rm_fallback",
+                        role="student",
+                        email="mei.room@student.demo",
+                        full_name="Mei Tan",
+                        status="active",
+                    ),
+                    User(
+                        id=peer_wrong_gender_id,
+                        clerk_user_id="rm_male",
+                        role="student",
+                        email="daniel.room@student.demo",
+                        full_name="Daniel Lim",
+                        status="active",
+                    ),
+                    User(
+                        id=peer_unmatchable_id,
+                        clerk_user_id="rm_hidden",
+                        role="student",
+                        email="hidden.room@student.demo",
+                        full_name="Hidden Student",
+                        status="active",
+                    ),
+                ]
+            )
+            await session.flush()
+            session.add_all(
+                [
+                    StudentProfile(
+                        user_id=peer_exact_id,
+                        university="Sunway University",
+                        budget_min=45000,
+                        budget_max=90000,
+                        move_in_date=date(2027, 1, 15),
+                        lease_months=12,
+                        matchable=True,
+                        prefs={
+                            "gender": "female",
+                            "nationality": "Malaysian",
+                            "race": "Malay",
+                            "languages": ["English", "Bahasa Melayu"],
+                            "hobbies": ["Badminton", "Reading"],
+                            "sleep": "early",
+                            "cleanliness": 4,
+                            "smoking": False,
+                        },
+                    ),
+                    StudentProfile(
+                        user_id=peer_fallback_id,
+                        university="Asia Pacific University",
+                        budget_min=50000,
+                        budget_max=85000,
+                        move_in_date=date(2027, 1, 20),
+                        lease_months=12,
+                        matchable=True,
+                        prefs={
+                            "gender": "female",
+                            "nationality": "prefer_not_to_say",
+                            "race": "Chinese",
+                            "languages": ["English", "Mandarin"],
+                            "hobbies": ["Badminton"],
+                            "sleep": "flexible",
+                            "cleanliness": 4,
+                            "smoking": False,
+                        },
+                    ),
+                    StudentProfile(
+                        user_id=peer_wrong_gender_id,
+                        university="Sunway University",
+                        budget_min=50000,
+                        budget_max=90000,
+                        move_in_date=date(2027, 1, 15),
+                        lease_months=12,
+                        matchable=True,
+                        prefs={
+                            "gender": "male",
+                            "languages": ["English"],
+                            "hobbies": ["Badminton"],
+                        },
+                    ),
+                    StudentProfile(
+                        user_id=peer_unmatchable_id,
+                        university="Sunway University",
+                        budget_min=50000,
+                        budget_max=90000,
+                        move_in_date=date(2027, 1, 15),
+                        lease_months=12,
+                        matchable=False,
+                        prefs={"gender": "female"},
+                    ),
+                ]
+            )
+    finally:
+        await engine.dispose()
+
+    app = create_app(
+        settings=Settings(
+            database_url=base_settings.database_url,
+            clerk_jwks_url="https://clerk.test/.well-known/jwks.json",
+            clerk_issuer="https://clerk.test",
+        )
+    )
+
+    async with (
+        app.router.lifespan_context(app),
+        AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client,
+    ):
+        female_unit_id = ids["published_sunway_id"]
+        assert (await client.get(f"/api/v1/units/{female_unit_id}/roommates")).status_code == 401
+        assert (
+            await client.get(
+                f"/api/v1/units/{female_unit_id}/roommates",
+                headers={"Authorization": f"Bearer {agent_token}"},
+            )
+        ).status_code == 403
+        assert (
+            await client.get(
+                f"/api/v1/units/{ids['draft_id']}/roommates",
+                headers={"Authorization": f"Bearer {student_viewer_token}"},
+            )
+        ).status_code == 404
+
+        incomplete_res = await client.get(
+            f"/api/v1/units/{female_unit_id}/roommates",
+            headers={"Authorization": f"Bearer {student_viewer_token}"},
+        )
+        assert incomplete_res.status_code == 200
+        incomplete_body = incomplete_res.json()
+        assert incomplete_body["profile_ready"] is False
+        assert incomplete_body["roommates"] == []
+        assert set(incomplete_body["missing_fields"]) == {
+            "university",
+            "budget",
+            "move_in_date",
+            "lease_months",
+        }
+
+        engine, session_maker = create_engine_and_sessionmaker(base_settings.database_url)
+        try:
+            async with session_maker() as session, session.begin():
+                viewer = await session.get(StudentProfile, viewer_user_id)
+                assert viewer is not None
+                viewer.university = "Sunway University"
+                viewer.budget_min = 50000
+                viewer.budget_max = 95000
+                viewer.move_in_date = date(2027, 1, 10)
+                viewer.lease_months = 12
+                viewer.prefs = {
+                    "gender": "female",
+                    "roommate_gender": "female",
+                    "nationality": "Malaysian",
+                    "race": "Malay",
+                    "languages": ["English", "Bahasa Melayu"],
+                    "hobbies": ["Badminton"],
+                    "sleep": "early",
+                    "cleanliness": 4,
+                    "smoking": False,
+                }
+        finally:
+            await engine.dispose()
+
+        ready_res = await client.get(
+            f"/api/v1/units/{female_unit_id}/roommates",
+            headers={"Authorization": f"Bearer {student_viewer_token}"},
+        )
+        assert ready_res.status_code == 200
+        body = ready_res.json()
+        assert body["profile_ready"] is True
+        assert body["unit_id"] == female_unit_id
+        assert body["gender_policy"] == "female"
+        assert body["total_matches"] == 2
+        returned_ids = [item["student_id"] for item in body["roommates"]]
+        assert returned_ids[0] == peer_exact_id
+        assert peer_fallback_id in returned_ids
+        assert peer_wrong_gender_id not in returned_ids
+        assert peer_unmatchable_id not in returned_ids
+        assert viewer_user_id not in returned_ids
+
+        top_match, fallback_match = body["roommates"]
+        assert top_match["first_name"] == "Nurul"
+        assert top_match["same_university"] is True
+        assert top_match["shared_languages"] == ["English", "Bahasa Melayu"]
+        assert top_match["shared_hobbies"] == ["Badminton"]
+        assert top_match["nationality"] == "Malaysian"
+        assert fallback_match["first_name"] == "Mei"
+        assert fallback_match["same_university"] is False
+        assert fallback_match["nationality"] is None
+        for item in body["roommates"]:
+            _assert_no_forbidden_keys(item)
+            assert "race" not in item
+            assert "full_name" not in item
+            assert "email" not in item
+            assert "phone" not in item
+            assert all(
+                "Malay" not in reason and "Chinese" not in reason
+                for reason in item["match_reasons"]
+            )

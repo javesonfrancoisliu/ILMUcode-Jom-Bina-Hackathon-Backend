@@ -38,7 +38,7 @@ from app.services.matching.scoring import (
     rank_units,
 )
 from app.services.matching.validation import backfill_bundles, validate_bundles
-from app.services.universities import load_directory
+from app.services.universities import UniversityDirectory, load_directory
 from app.shared.config import Settings, get_settings
 
 logger = logging.getLogger(__name__)
@@ -129,8 +129,9 @@ def _to_roommate(profile: StudentProfile, user: User) -> RoommateCandidate:
     )
 
 
-def _missing_fields(profile: StudentProfile) -> list[str]:
-    """Return the profile fields required before matching."""
+def missing_profile_fields(profile: StudentProfile | None) -> list[str]:
+    if profile is None:
+        return ["university", "budget", "move_in_date", "lease_months"]
     missing: list[str] = []
     if not (profile.university or "").strip():
         missing.append("university")
@@ -141,6 +142,58 @@ def _missing_fields(profile: StudentProfile) -> list[str]:
     if not profile.lease_months or profile.lease_months <= 0:
         missing.append("lease_months")
     return missing
+
+
+def build_student_profile_view(
+    user: User,
+    profile: StudentProfile,
+    directory: UniversityDirectory,
+) -> StudentProfileView:
+    campus = directory.resolve(profile.university)
+    return StudentProfileView(
+        student_id=user.id,
+        university=campus.name if campus else (profile.university or ""),
+        campus_lat=campus.lat if campus else None,
+        campus_lng=campus.lng if campus else None,
+        budget_min_sen=profile.budget_min or 0,
+        budget_max_sen=profile.budget_max or 0,
+        move_in_date=profile.move_in_date,
+        lease_months=profile.lease_months or 0,
+        prefs=_prefs(profile.prefs),
+        bio=profile.bio,
+    )
+
+
+async def load_matchable_roommates(
+    session: AsyncSession,
+    *,
+    exclude_user_id: str,
+    directory: UniversityDirectory,
+) -> list[RoommateCandidate]:
+    roommate_stmt = (
+        select(StudentProfile, User)
+        .join(User, User.id == StudentProfile.user_id)
+        .where(
+            StudentProfile.matchable.is_(True),
+            User.status == "active",
+            User.role == "student",
+            User.id != exclude_user_id,
+        )
+    )
+    roommate_rows = (await session.execute(roommate_stmt)).all()
+    roommates = [
+        _to_roommate(sp, u) for sp, u in roommate_rows if _roommate_ready(sp)
+    ]
+    for roommate in roommates:
+        known = directory.resolve(roommate.university)
+        if known is not None:
+            roommate.university = known.name
+    return roommates
+
+
+def _missing_fields(profile: StudentProfile) -> list[str]:
+    """Return the profile fields required before matching."""
+    return missing_profile_fields(profile)
 
 
 def missing_questions(profile: StudentProfile) -> list[str]:
@@ -280,19 +333,7 @@ async def run_match(
             )
 
         directory = await load_directory(session)
-        campus = directory.resolve(profile.university)
-        student = StudentProfileView(
-            student_id=user.id,
-            university=campus.name if campus else (profile.university or ""),
-            campus_lat=campus.lat if campus else None,
-            campus_lng=campus.lng if campus else None,
-            budget_min_sen=profile.budget_min or 0,
-            budget_max_sen=profile.budget_max or 0,
-            move_in_date=profile.move_in_date,
-            lease_months=profile.lease_months or 0,
-            prefs=_prefs(profile.prefs),
-            bio=profile.bio,
-        )
+        student = build_student_profile_view(user, profile, directory)
 
         # --- Hard-filtered candidate pool -----------------------------------
         photo_count = func.count(UnitPhoto.id).label("photo_count")
@@ -310,23 +351,11 @@ async def run_match(
             unit.commute_km = commute_km(student, unit)
             unit.commute_minutes = commute_minutes(student, unit)
 
-        roommate_stmt = (
-            select(StudentProfile, User)
-            .join(User, User.id == StudentProfile.user_id)
-            .where(
-                StudentProfile.matchable.is_(True),
-                User.status == "active",
-                User.id != user.id,
-            )
+        roommates = await load_matchable_roommates(
+            session,
+            exclude_user_id=user.id,
+            directory=directory,
         )
-        roommate_rows = (await session.execute(roommate_stmt)).all()
-        roommates = [
-            _to_roommate(sp, u) for sp, u in roommate_rows if _roommate_ready(sp)
-        ]
-        for roommate in roommates:
-            known = directory.resolve(roommate.university)
-            if known is not None:
-                roommate.university = known.name
 
         add_step(f"Searched {len(units)} units")
         add_step(f"Scored {len(roommates)} roommates")
