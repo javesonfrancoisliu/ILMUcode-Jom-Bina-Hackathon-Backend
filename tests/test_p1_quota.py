@@ -157,16 +157,6 @@ async def _seed_quota_fixture(database_url: str) -> dict[str, object]:
                     status="draft",
                 )
             )
-            for pos in range(2):
-                session.add(
-                    UnitPhoto(
-                        id=new_id("pho"),
-                        unit_id=no_photos_id,
-                        url=f"https://cdn.example.com/{no_photos_id}-{pos}.jpg",
-                        position=pos,
-                    )
-                )
-
             agent2_drafts: list[str] = []
             for idx in range(3):
                 pub_id = new_id("un")
@@ -316,31 +306,37 @@ async def test_publish_unit_quota_validation_auth_and_ownership(
             headers={"Authorization": f"Bearer {agent1_token}"},
         )
         assert under_photos_res.status_code == 422
-        assert under_photos_res.json()["details"] == {"min_photos": 3, "photos_count": 2}
+        assert under_photos_res.json()["details"] == {"min_photos": 1, "photos_count": 0}
 
-        pub4_res = await client.post(
-            f"/api/v1/units/{agent1_drafts[0]}/publish",
+        add_one_photo_res = await client.post(
+            f"/api/v1/units/{no_photos_id}/photos",
+            headers={"Authorization": f"Bearer {agent1_token}"},
+            json={"url": "https://cdn.example.com/single-photo.jpg", "position": 0},
+        )
+        assert add_one_photo_res.status_code == 201
+        one_photo_publish_res = await client.post(
+            f"/api/v1/units/{no_photos_id}/publish",
             headers={"Authorization": f"Bearer {agent1_token}"},
         )
-        assert pub4_res.status_code == 200
-        assert pub4_res.json() == {"status": "published", "used": 4, "limit": 5}
+        assert one_photo_publish_res.status_code == 200
+        assert one_photo_publish_res.json() == {"status": "published", "used": 4, "limit": 5}
 
         pub5_res = await client.post(
-            f"/api/v1/units/{agent1_drafts[1]}/publish",
+            f"/api/v1/units/{agent1_drafts[0]}/publish",
             headers={"Authorization": f"Bearer {agent1_token}"},
         )
         assert pub5_res.status_code == 200
         assert pub5_res.json() == {"status": "published", "used": 5, "limit": 5}
 
         idempotent_res = await client.post(
-            f"/api/v1/units/{agent1_drafts[1]}/publish",
+            f"/api/v1/units/{agent1_drafts[0]}/publish",
             headers={"Authorization": f"Bearer {agent1_token}"},
         )
         assert idempotent_res.status_code == 200
         assert idempotent_res.json() == {"status": "published", "used": 5, "limit": 5}
 
         pub6_res = await client.post(
-            f"/api/v1/units/{agent1_drafts[2]}/publish",
+            f"/api/v1/units/{agent1_drafts[1]}/publish",
             headers={"Authorization": f"Bearer {agent1_token}"},
         )
         assert pub6_res.status_code == 402
