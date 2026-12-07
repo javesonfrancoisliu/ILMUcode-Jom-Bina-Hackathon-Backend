@@ -2,6 +2,8 @@ from typing import Annotated, Literal, cast
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel
+from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.features.auth.dependencies import get_current_user
@@ -43,24 +45,34 @@ async def select_my_role(
     current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> MeOut:
-    if current_user.role == "admin":
-        raise AppError(
-            status_code=403,
-            code="FORBIDDEN",
-            message="Admin role cannot be changed.",
-        )
-    db_user = await db.get(User, current_user.id)
+    db_user = await db.scalar(
+        select(User).where(User.id == current_user.id).with_for_update()
+    )
     if db_user is None:
         raise AppError(
             status_code=404,
             code="NOT_FOUND",
             message="User not found.",
         )
+    if db_user.status != "active":
+        raise AppError(
+            status_code=403,
+            code="FORBIDDEN",
+            message="Account is suspended.",
+        )
+    if db_user.role == "admin":
+        raise AppError(
+            status_code=403,
+            code="FORBIDDEN",
+            message="Admin role cannot be changed.",
+        )
     db_user.role = payload.role
     if payload.role == "agent":
-        existing_profile = await db.get(AgentProfile, db_user.id)
-        if existing_profile is None:
-            db.add(AgentProfile(user_id=db_user.id))
+        await db.execute(
+            pg_insert(AgentProfile)
+            .values(user_id=db_user.id)
+            .on_conflict_do_nothing(index_elements=["user_id"])
+        )
     await db.commit()
     await db.refresh(db_user)
     return _to_me_out(db_user)
