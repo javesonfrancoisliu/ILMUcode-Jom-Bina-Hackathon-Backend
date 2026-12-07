@@ -14,6 +14,7 @@ from app.features.contacts.schemas import (
     ContactStatusUpdate,
 )
 from app.features.contacts.service import (
+    get_active_unit_contact_card,
     get_contact_card,
     list_agent_contact_requests,
     request_contact,
@@ -46,6 +47,23 @@ async def request_unit_contact(
         share_phone=payload.share_phone,
         enabled=settings.contact_requests_enabled,
         settings=settings,
+    )
+    response.headers["Cache-Control"] = "no-store"
+    return card
+
+
+@contact_router.get("/units/{unit_id}/contact-request", response_model=ContactCard)
+async def get_my_active_unit_contact_request(
+    unit_id: str,
+    response: Response,
+    student: Annotated[User, Depends(require_role("student"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ContactCard:
+    """Return my active contact card for a unit if within cooldown."""
+    card = await get_active_unit_contact_card(
+        db,
+        unit_id=unit_id,
+        student_id=student.id,
     )
     response.headers["Cache-Control"] = "no-store"
     return card

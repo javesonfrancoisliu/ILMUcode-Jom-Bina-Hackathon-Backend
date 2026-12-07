@@ -1,9 +1,28 @@
 """Request and response shapes for the student profile."""
 
 from datetime import date, datetime
-from typing import Any, Self
+from typing import Annotated, Any, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+
+class StudentPrefsUpdate(BaseModel):
+    """Typed preference fields accepted inside student profile updates."""
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    amenities: list[Annotated[str, Field(max_length=40)]] | None = Field(
+        default=None, max_length=20
+    )
+    commute_max_minutes: int | None = Field(default=None, ge=1, le=240)
+    gender: Literal["female", "male", "any"] | None = None
+    roommate_gender: Literal["female", "male", "any"] | None = None
+    sleep: Literal["early", "flexible", "late", "early_bird", "night_owl"] | None = None
+    cleanliness: int | None = Field(default=None, ge=1, le=5)
+    smoking: bool | None = None
+    guests: Literal["rarely", "sometimes", "often"] | None = None
+    room_type: Literal["single", "master", "sharing", "middle", "shared", "any"] | None = (
+        None
+    )
 
 
 class StudentProfileOut(BaseModel):
@@ -35,7 +54,15 @@ class StudentProfileUpdate(BaseModel):
     matchable: bool | None = None
     phone: str | None = Field(default=None, max_length=32)
     bio: str | None = Field(default=None, max_length=2000)
-    prefs: dict[str, Any] | None = None
+    prefs: StudentPrefsUpdate | None = None
+
+    @field_validator("matchable")
+    @classmethod
+    def reject_explicit_null_matchable(cls, value: bool | None) -> bool:
+        """Reject explicit null for non-nullable matchable."""
+        if value is None:
+            raise ValueError("matchable cannot be null")
+        return value
 
     @model_validator(mode="after")
     def check_budget_range(self) -> Self:
@@ -55,6 +82,7 @@ class StudentVisibilityUpdate(BaseModel):
 
 
 __all__ = [
+    "StudentPrefsUpdate",
     "StudentProfileOut",
     "StudentProfileUpdate",
     "StudentVisibilityUpdate",

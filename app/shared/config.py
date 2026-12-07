@@ -65,6 +65,11 @@ class Settings(BaseSettings):
     resend_api_key: str = ""
     notification_from_email: str = "RentAja <notifications@rentaja.app>"
 
+    nominatim_base_url: str = "https://nominatim.openstreetmap.org"
+    nominatim_user_agent: str = "RentAja/1.0 (https://rentaja-web.vercel.app)"
+    nominatim_timeout_seconds: float = Field(default=5.0, ge=1.0, le=30.0)
+    nominatim_min_interval_seconds: float = Field(default=1.0, ge=0.0, le=10.0)
+
     @field_validator("cors_origins", mode="before")
     @classmethod
     def parse_cors_origins(cls, value: object) -> list[str]:

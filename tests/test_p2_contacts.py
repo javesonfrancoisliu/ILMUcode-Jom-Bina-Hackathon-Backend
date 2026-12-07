@@ -496,3 +496,85 @@ async def test_agent_profile_channel_toggles(monkeypatch: pytest.MonkeyPatch) ->
         assert patched.status_code == 200
         assert patched.json()["response_time_minutes"] == 30
         assert patched.json()["display_name"] == "Faizal Updated"
+
+
+async def test_get_active_unit_contact_request_reveal_and_cooldown(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clear_jwks_cache()
+    base_url = Settings().database_url
+    await _postgres_or_skip(base_url)
+    ids = await _seed(base_url)
+
+    private_key, jwks_payload = _generate_rsa_jwk_pair()
+    monkeypatch.setattr("jwt.jwks_client.PyJWKClient.fetch_data", lambda self: jwks_payload)
+    student1 = {"Authorization": f"Bearer {_sign_token(private_key, sub='p2_student_1')}"}
+    student2 = {"Authorization": f"Bearer {_sign_token(private_key, sub='p2_student_2')}"}
+    agent1 = {"Authorization": f"Bearer {_sign_token(private_key, sub='p2_agent_1')}"}
+
+    app = create_app(settings=_app_settings(base_url))
+    async with (
+        app.router.lifespan_context(app),
+        AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client,
+    ):
+        missing = await client.get(
+            f"/api/v1/units/{ids['unit_published']}/contact-request",
+            headers=student1,
+        )
+        assert missing.status_code == 404
+        assert missing.json()["code"] == "NOT_FOUND"
+
+        assert (
+            await client.get(
+                f"/api/v1/units/{ids['unit_published']}/contact-request",
+                headers=agent1,
+            )
+        ).status_code == 403
+
+        created = await client.post(
+            f"/api/v1/units/{ids['unit_published']}/contact-request",
+            headers=student1,
+            json={"share_phone": True},
+        )
+        assert created.status_code == 201
+
+        active = await client.get(
+            f"/api/v1/units/{ids['unit_published']}/contact-request",
+            headers=student1,
+        )
+        assert active.status_code == 200
+        assert active.headers["cache-control"] == "no-store"
+        assert active.json()["request_id"] == created.json()["request_id"]
+        assert active.json()["phone"] == "+60123456789"
+
+        other_student = await client.get(
+            f"/api/v1/units/{ids['unit_published']}/contact-request",
+            headers=student2,
+        )
+        assert other_student.status_code == 404
+
+    engine, session_maker = create_engine_and_sessionmaker(base_url)
+    try:
+        async with session_maker() as session, session.begin():
+            session.add(
+                ContactRequest(
+                    student_id=ids["student2"],
+                    agent_id=ids["agent1"],
+                    unit_id=ids["unit_published"],
+                    share_phone=False,
+                    status="new",
+                    created_at=utcnow() - timedelta(days=31),
+                )
+            )
+    finally:
+        await engine.dispose()
+
+    async with (
+        app.router.lifespan_context(app),
+        AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client,
+    ):
+        expired = await client.get(
+            f"/api/v1/units/{ids['unit_published']}/contact-request",
+            headers=student2,
+        )
+        assert expired.status_code == 404

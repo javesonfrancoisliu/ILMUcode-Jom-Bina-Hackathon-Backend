@@ -23,6 +23,7 @@ from app.services.matching.scoring import (
     _deterministic_why,
     band_for,
     commute_km,
+    normalize_amenity,
     roommate_fit,
     unit_fit,
 )
@@ -95,7 +96,11 @@ def _is_negated(text: str, phrase: str) -> bool:
     if index == -1:
         return False
     window = text[max(0, index - 18) : index]
-    return any(marker in window for marker in ("not ", "n't ", "never ", "hardly "))
+    if any(
+        marker in window for marker in ("not ", "n't ", "never ", "hardly ", "without ")
+    ):
+        return True
+    return re.search(r"(?<![a-z0-9])no\s+", window) is not None
 
 
 def claims_false_comparison(
@@ -140,10 +145,14 @@ def claims_false_comparison(
 
 def claims_missing_amenity(text: str, unit: UnitCandidate) -> bool:
     """Return whether text claims an amenity the unit lacks."""
-    lowered = text.lower()
-    have = {a.strip().lower() for a in unit.amenities}
+    lowered = " ".join(text.lower().split())
+    have = {normalize_amenity(a) for a in unit.amenities if a.strip()}
     for word, canonical in AMENITY_WORDS.items():
-        if _contains_phrase(lowered, word) and canonical not in have:
+        if (
+            _contains_phrase(lowered, word)
+            and not _is_negated(lowered, word)
+            and canonical not in have
+        ):
             return True
     return False
 

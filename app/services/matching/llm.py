@@ -204,7 +204,16 @@ async def run_tool_loop[T](
                     )
                     for call in message.tool_calls:
                         if tool_calls >= max_tool_calls:
-                            break
+                            messages.append(
+                                {
+                                    "role": "tool",
+                                    "tool_call_id": call.id,
+                                    "content": _json_dumps(
+                                        {"error": "Tool budget exhausted."}
+                                    ),
+                                }
+                            )
+                            continue
                         tool_calls += 1
                         try:
                             arguments = json.loads(call.function.arguments or "{}")

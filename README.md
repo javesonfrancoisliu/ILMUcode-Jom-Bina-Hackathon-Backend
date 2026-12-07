@@ -148,9 +148,11 @@ To attach the seeded demo accounts to real Clerk users:
 - `GET/PUT/PATCH /api/v1/me/profile`
 - `PATCH /api/v1/me/profile/visibility`
 - `GET/PUT/PATCH /api/v1/me/agent-profile`
+- `GET /api/v1/universities` (public Malaysian university directory supporting `?q=` and `?type=`)
 
 Profiles hold university, budget range, move-in date, lease length, preferences,
-bio, phone and channel opt-ins. Budget ordering is validated on the merged
+bio, phone and channel opt-ins. Matching resolves campus coordinates from the
+DB `universities` table (`0006_universities`), normalizing short codes and aliases. Budget ordering is validated on the merged
 profile.
 
 ### Matching
@@ -167,6 +169,7 @@ hours unless `force_refresh` is set.
 ### Contact requests
 
 - `POST /api/v1/units/{unit_id}/contact-request`
+- `GET /api/v1/units/{unit_id}/contact-request` (student, active reveal within cooldown)
 - `GET /api/v1/contact-requests/{request_id}` (student)
 - `GET /api/v1/agent/contact-requests` (agent inbox)
 - `POST /api/v1/agent/contact-requests/{request_id}/status`
@@ -228,6 +231,11 @@ PATCH  /api/v1/me/agent-profile
 
 GET    /api/v1/units
 GET    /api/v1/units/{unit_id}
+POST   /api/v1/properties
+PATCH  /api/v1/properties/{property_id}
+POST   /api/v1/units
+PATCH  /api/v1/units/{unit_id}
+GET    /api/v1/geocode/search
 GET    /api/v1/agent/units
 GET    /api/v1/agent/dashboard
 
@@ -238,6 +246,7 @@ POST   /api/v1/matches/runs/{run_id}/chat
 GET    /api/v1/matches/chat/{session_id}
 
 POST   /api/v1/units/{unit_id}/contact-request
+GET    /api/v1/units/{unit_id}/contact-request
 GET    /api/v1/contact-requests/{request_id}
 GET    /api/v1/agent/contact-requests
 POST   /api/v1/agent/contact-requests/{request_id}/status

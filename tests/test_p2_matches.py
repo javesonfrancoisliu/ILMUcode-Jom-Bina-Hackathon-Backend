@@ -254,3 +254,77 @@ async def test_match_without_profile_returns_needs_input(
         profile = await client.get("/api/v1/me/profile", headers=newbie)
         assert profile.status_code == 200
         assert profile.json()["university"] is None
+
+
+async def test_run_match_commits_running_mid_run_and_rolls_back_on_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    base_url = Settings().database_url
+    await _postgres_or_skip(base_url)
+    await _seed_demo(base_url)
+
+    engine, session_maker = create_engine_and_sessionmaker(base_url)
+    try:
+        async with session_maker() as session:
+            aina_id = await session.scalar(
+                select(User.id).where(User.email == "aina@student.demo")
+            )
+            assert aina_id is not None
+
+        observed_mid_run: list[tuple[str, int]] = []
+        created_run_id: str | None = None
+
+        async def spy_llm(*args: object, **kwargs: object) -> tuple[None, dict[str, int], str]:
+            async with session_maker() as poll_session:
+                latest = await poll_session.scalar(
+                    select(MatchRun)
+                    .where(MatchRun.student_id == aina_id)
+                    .order_by(MatchRun.created_at.desc())
+                )
+                assert latest is not None
+                nonlocal created_run_id
+                created_run_id = latest.id
+                observed_mid_run.append((latest.status, len(latest.steps or [])))
+            return None, {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}, "spy"
+
+        from app.services.matching import service as matching_service
+
+        monkeypatch.setattr(matching_service, "rank_with_llm", spy_llm)
+        settings = Settings(
+            database_url=base_url,
+            ilmu_api_key="",
+            deepseek_api_key="sk-test",
+            match_agent_enabled=True,
+        )
+        async with session_maker() as session:
+            result = await matching_service.run_match(
+                session, student_id=aina_id, settings=settings
+            )
+            assert result.status == "complete"
+            assert observed_mid_run == [("running", 3)]
+
+        def exploding_validate(*args: object, **kwargs: object) -> object:
+            raise RuntimeError("boom after dirty session")
+
+        monkeypatch.setattr(matching_service, "validate_bundles", exploding_validate)
+        async with session_maker() as session:
+            with pytest.raises(RuntimeError, match="boom after dirty session"):
+                await matching_service.run_match(
+                    session, student_id=aina_id, settings=settings
+                )
+            latest = await session.scalar(
+                select(MatchRun)
+                .where(MatchRun.student_id == aina_id)
+                .order_by(MatchRun.created_at.desc())
+            )
+            assert latest is not None
+            created_run_id = latest.id
+
+        async with session_maker() as verify_session:
+            failed = await verify_session.get(MatchRun, created_run_id)
+            assert failed is not None
+            assert failed.status == "failed"
+            assert failed.error is not None
+            assert "boom after dirty session" in failed.error
+    finally:
+        await engine.dispose()

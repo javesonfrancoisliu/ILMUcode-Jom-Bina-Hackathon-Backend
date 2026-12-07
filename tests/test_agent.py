@@ -244,3 +244,100 @@ async def test_llm_output_is_normalized_and_fact_checked(
     assert "gym" not in validated[0]["why"].lower()
     known = {roommate.student_id for roommate in roommates}
     assert set(validated[0]["roommate_ids"]) <= known
+
+
+@pytest.mark.asyncio
+async def test_run_tool_loop_responds_to_all_skipped_tool_calls_on_budget_exhaustion(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    captured_messages: list[list[dict[str, object]]] = []
+    call_count = 0
+
+    def _tool_call(call_id: str, unit_id: str) -> SimpleNamespace:
+        return SimpleNamespace(
+            id=call_id,
+            function=SimpleNamespace(
+                name="get_unit",
+                arguments=json.dumps({"unit_id": unit_id}),
+            ),
+        )
+
+    async def fake_complete(
+        self: object,
+        messages: list[dict[str, object]],
+        *args: object,
+        **kwargs: object,
+    ) -> SimpleNamespace:
+        nonlocal call_count
+        captured_messages.append([dict(m) for m in messages])
+        call_count += 1
+        if call_count == 1:
+            return SimpleNamespace(
+                choices=[
+                    SimpleNamespace(
+                        message=SimpleNamespace(
+                            content=None,
+                            tool_calls=[
+                                _tool_call("call_1", "un_close"),
+                                _tool_call("call_2", "un_cheap"),
+                                _tool_call("call_3", "un_far"),
+                            ],
+                        )
+                    )
+                ],
+                usage=SimpleNamespace(prompt_tokens=10, completion_tokens=10, total_tokens=20),
+            )
+        final_payload = {
+            "bundles": [
+                {
+                    "unit_id": "un_close",
+                    "roommate_ids": [],
+                    "unit_fit": 85,
+                    "roommate_fit": 0,
+                    "score": 85,
+                    "why": "Within budget and close to campus.",
+                    "tradeoffs": [],
+                    "verify_next": ["Check wifi"],
+                    "score_breakdown": {"budget": 85},
+                }
+            ],
+            "missing_info": [],
+        }
+        return _FakeResponse(json.dumps(final_payload))
+
+    monkeypatch.setattr(
+        "app.services.matching.llm.DeepSeekClient.complete",
+        fake_complete,
+    )
+    settings = Settings(
+        ilmu_api_key="",
+        deepseek_api_key="sk-test",
+        match_agent_enabled=True,
+        match_max_tool_calls=1,
+        match_timeout_seconds=5,
+    )
+    profile = make_profile()
+    units = rank_units(profile, unit_set(), 8)
+    roommates = rank_roommates(profile, roommate_set(), 12)
+
+    output, _, reason = await rank_with_llm(profile, units, roommates, settings)
+    assert reason is None
+    assert output is not None
+    assert len(captured_messages) == 2
+
+    tool_msgs = [m for m in captured_messages[1] if m.get("role") == "tool"]
+    assert [m["tool_call_id"] for m in tool_msgs] == ["call_1", "call_2", "call_3"]
+    assert json.loads(str(tool_msgs[1]["content"])) == {"error": "Tool budget exhausted."}
+    assert json.loads(str(tool_msgs[2]["content"])) == {"error": "Tool budget exhausted."}
+
+
+def test_prompts_forbid_raw_ids_in_prose() -> None:
+    from app.services.matching.agent import SYSTEM_PROMPT
+    from app.services.matching.chat import CHAT_SYSTEM_PROMPT
+
+    for prompt in (SYSTEM_PROMPT, CHAT_SYSTEM_PROMPT):
+        assert "un_" in prompt
+        assert "usr_" in prompt
+        assert "stu_" in prompt
+        assert "prp_" in prompt
+        assert "first name" in prompt.lower()

@@ -14,23 +14,25 @@ Band = Literal["strong", "good", "stretch"]
 class Prefs(BaseModel):
     """Lifestyle answers from ``student_profiles.prefs`` (jsonb)."""
 
-    model_config = ConfigDict(extra="allow")
+    model_config = ConfigDict(extra="ignore")
 
-    amenities: list[str] = Field(default_factory=list)
+    amenities: list[str] = Field(default_factory=list, max_length=20)
     commute_max_minutes: int | None = None
-    gender: str | None = None
-    roommate_gender: str | None = None
-    sleep: str | None = None
+    gender: str | None = Field(default=None, max_length=16)
+    roommate_gender: str | None = Field(default=None, max_length=16)
+    sleep: str | None = Field(default=None, max_length=16)
     cleanliness: int | None = Field(default=None, ge=1, le=5)
     smoking: bool | None = None
-    guests: str | None = None
-    room_type: str | None = None
+    guests: str | None = Field(default=None, max_length=16)
+    room_type: str | None = Field(default=None, max_length=16)
 
 
 class StudentProfileView(BaseModel):
     """Student profile as seen by the scoring and LLM layers."""
     student_id: str
     university: str
+    campus_lat: float | None = None
+    campus_lng: float | None = None
     budget_min_sen: int
     budget_max_sen: int
     move_in_date: date

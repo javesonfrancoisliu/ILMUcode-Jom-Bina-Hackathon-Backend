@@ -38,6 +38,7 @@ from app.services.matching.scoring import (
     rank_units,
 )
 from app.services.matching.validation import validate_bundles
+from app.services.universities import load_directory
 from app.shared.config import Settings, get_settings
 
 logger = logging.getLogger(__name__)
@@ -243,6 +244,8 @@ async def run_match(
         run.context = {}
         run.finished_at = None
     await session.flush()
+    active_run_id = run.id
+    await session.commit()
 
     steps: list[dict[str, str]] = []
 
@@ -276,9 +279,13 @@ async def run_match(
                 missing_info=questions,
             )
 
+        directory = await load_directory(session)
+        campus = directory.resolve(profile.university)
         student = StudentProfileView(
             student_id=user.id,
-            university=profile.university or "",
+            university=campus.name if campus else (profile.university or ""),
+            campus_lat=campus.lat if campus else None,
+            campus_lng=campus.lng if campus else None,
             budget_min_sen=profile.budget_min or 0,
             budget_max_sen=profile.budget_max or 0,
             move_in_date=profile.move_in_date,
@@ -316,9 +323,14 @@ async def run_match(
         roommates = [
             _to_roommate(sp, u) for sp, u in roommate_rows if _roommate_ready(sp)
         ]
+        for roommate in roommates:
+            known = directory.resolve(roommate.university)
+            if known is not None:
+                roommate.university = known.name
 
         add_step(f"Searched {len(units)} units")
         add_step(f"Scored {len(roommates)} roommates")
+        await session.commit()
 
         ranked_units = rank_units(student, units, settings.match_top_units)
         ranked_roommates = rank_roommates(student, roommates, settings.match_top_roommates)
@@ -372,6 +384,7 @@ async def run_match(
         else:
             fallback_reason = "agent_disabled_or_missing_key"
             add_step("AI rerank disabled", "skipped")
+        await session.commit()
 
         bundles, warnings = (
             validate_bundles(
@@ -449,8 +462,6 @@ async def run_match(
             rewrite_count / max(len(bundles), 1),
         )
         await session.flush()
-        await session.commit()
-
         results = [
             BundleResult(
                 bundle_id=row.id,
@@ -468,6 +479,7 @@ async def run_match(
             )
             for row in persisted
         ]
+        await session.commit()
         return MatchResult(
             run_id=run.id,
             status="complete",
@@ -479,10 +491,13 @@ async def run_match(
 
     except Exception as exc:
         logger.exception("match run failed")
-        run.status = "failed"
-        run.steps = list(steps)
-        run.error = f"{type(exc).__name__}: {str(exc)[:400]}"
-        run.finished_at = utcnow()
-        run.latency_ms = int((time.perf_counter() - started) * 1000)
-        await session.commit()
+        await session.rollback()
+        failed_run = await session.get(MatchRun, active_run_id)
+        if failed_run is not None:
+            failed_run.status = "failed"
+            failed_run.steps = list(steps)
+            failed_run.error = f"{type(exc).__name__}: {str(exc)[:400]}"
+            failed_run.finished_at = utcnow()
+            failed_run.latency_ms = int((time.perf_counter() - started) * 1000)
+            await session.commit()
         raise

@@ -16,6 +16,8 @@ def make_profile(**overrides) -> StudentProfileView:
     data = dict(
         student_id="stu_aina",
         university="Sunway University",
+        campus_lat=3.0665,
+        campus_lng=101.6036,
         budget_min_sen=50000,
         budget_max_sen=90000,
         move_in_date=date(2027, 1, 10),

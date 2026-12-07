@@ -12,12 +12,14 @@ from app.features.auth import auth_router
 from app.features.billing import billing_router
 from app.features.chat import chat_router
 from app.features.contacts import contact_router
+from app.features.geocode import geocode_router
 from app.features.health import health_router, stats_router
 from app.features.inquiries import inquiry_router
 from app.features.matches import matches_router
 from app.features.quota import quota_router
 from app.features.student_profile import student_profile_router
 from app.features.units import units_router
+from app.features.universities import universities_router
 from app.shared import (
     Settings,
     configure_logging,
@@ -87,6 +89,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(auth_router, prefix="/api/v1")
     application.include_router(agent_profile_router, prefix="/api/v1")
     application.include_router(student_profile_router, prefix="/api/v1")
+    application.include_router(universities_router, prefix="/api/v1")
+    application.include_router(geocode_router, prefix="/api/v1")
 
     application.include_router(units_router, prefix="/api/v1")
     application.include_router(quota_router, prefix="/api/v1")

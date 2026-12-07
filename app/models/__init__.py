@@ -7,6 +7,7 @@ from app.models.contact import ContactRequest
 from app.models.inquiry import Inquiry, Quote
 from app.models.match import MatchBundle, MatchRun
 from app.models.property import Property, Unit, UnitPhoto
+from app.models.university import University
 from app.models.user import AgentProfile, StudentProfile, User
 
 __all__ = [
@@ -24,6 +25,7 @@ __all__ = [
     "ContactRequest",
     "Inquiry",
     "Quote",
+    "University",
     "Plan",
     "Subscription",
     "CreditEntry",
