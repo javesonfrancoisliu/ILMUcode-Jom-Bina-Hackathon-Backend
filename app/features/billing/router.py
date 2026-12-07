@@ -35,5 +35,5 @@ async def get_billing_plan(
         plan_id="free",
         listing_limit=settings.free_listing_limit,
         used=int(used or 0),
-        quote_allowance=10,
+        quote_allowance=settings.free_quote_allowance,
     )

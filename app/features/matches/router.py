@@ -24,7 +24,7 @@ from app.features.matches.service import (
 from app.models import MatchRun
 from app.services.matching.schemas import BundleResult, RunStatus
 from app.services.matching.service import run_match
-from app.shared import AppError, User, get_db, utcnow
+from app.shared import AppError, User, get_app_settings, get_db, utcnow
 
 logger = structlog.get_logger("rentaja.matches")
 
@@ -78,7 +78,12 @@ async def start_match(
     payload = payload or MatchRunRequest()
 
     if not payload.force_refresh:
-        existing = await find_reusable_run(db, student.id)
+        settings = get_app_settings(request)
+        existing = await find_reusable_run(
+            db,
+            student.id,
+            reuse_hours=settings.match_reuse_hours,
+        )
         if existing is not None:
             return MatchRunAccepted(
                 run_id=existing.id,

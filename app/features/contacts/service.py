@@ -28,7 +28,6 @@ from app.models import (
 from app.shared import AppError, CursorPage, Settings, utcnow
 
 CONTACT_COOLDOWN_DAYS = 30
-DAILY_CONTACT_LIMIT = 10
 
 
 def _encode_cursor(created_at: datetime, item_id: str) -> str:
@@ -139,6 +138,7 @@ async def request_contact(
             message="You already requested this agent's contact recently.",
         )
 
+    daily_limit = settings.daily_contact_limit if settings is not None else 10
     day_start = now - timedelta(days=1)
     daily_count = await db.scalar(
         select(func.count())
@@ -148,12 +148,12 @@ async def request_contact(
             ContactRequest.created_at >= day_start,
         )
     )
-    if int(daily_count or 0) >= DAILY_CONTACT_LIMIT:
+    if int(daily_count or 0) >= daily_limit:
         raise AppError(
             status_code=429,
             code="DAILY_LIMIT_REACHED",
             message="Daily contact-request limit reached.",
-            details={"limit": DAILY_CONTACT_LIMIT},
+            details={"limit": daily_limit},
         )
 
     student_profile = await db.get(StudentProfile, student.id)

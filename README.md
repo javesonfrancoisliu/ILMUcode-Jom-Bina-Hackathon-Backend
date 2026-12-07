@@ -70,26 +70,37 @@ psycopg's async driver cannot run on the default `ProactorEventLoop`.
 | `NOTIFICATION_FROM_EMAIL` | no | Sender address on a Resend-verified domain |
 | `APP_ENV` | no | `local` (default), `test`, `production` |
 | `FREE_LISTING_LIMIT` | no | Free listing quota (default `5`) |
-| `MATCH_*` | no | Matching timeouts, tool calls, top units/roommates, bundle cap |
-| `CHAT_*` | no | Chat timeout, history size, reply cap, message cap |
-| `STRIPE_*` | no | Reserved; billing is deferred |
+| `FREE_QUOTE_ALLOWANCE` | no | Free-plan monthly quote allowance (default `10`) |
+| `DAILY_CONTACT_LIMIT` | no | Max contact requests per student in 24h (default `10`) |
+| `MATCH_*` | no | Matching timeouts, tool calls, top units/roommates, bundle cap, reuse hours |
+| `CHAT_*` | no | Chat timeout, history size, reply cap, message cap, token cap |
+| `NOMINATIM_BASE_URL` | no | Geocoding endpoint base URL (default `https://nominatim.openstreetmap.org`) |
+| `NOMINATIM_USER_AGENT` | no | User-Agent sent to Nominatim (`RentAja/1.0 (...)`) |
 
-Matching and chat settings have safe defaults and do not need to be added unless
-you want to tune them:
+Matching, chat, quota, and geocoding defaults (safe to omit unless tuning):
 
 ```dotenv
+APP_ENV=local
+FREE_QUOTE_ALLOWANCE=10
+DAILY_CONTACT_LIMIT=10
+
 MATCH_AGENT_ENABLED=true
 MATCH_TIMEOUT_SECONDS=45
 MATCH_MAX_TOOL_CALLS=6
 MATCH_TOP_UNITS=8
 MATCH_TOP_ROOMMATES=12
 MATCH_MAX_BUNDLES=3
+MATCH_REUSE_HOURS=24
 
 CHAT_TIMEOUT_SECONDS=30
 CHAT_MAX_TOOL_CALLS=3
 CHAT_MAX_HISTORY=12
 CHAT_MAX_REPLY_CHARS=800
 CHAT_MAX_MESSAGES_PER_SESSION=50
+CHAT_MAX_TOKENS=900
+
+NOMINATIM_BASE_URL=https://nominatim.openstreetmap.org
+NOMINATIM_USER_AGENT=RentAja/1.0 (https://rentaja-web.vercel.app)
 ```
 
 Restart the API after editing `.env`; settings are cached in-process.
@@ -262,7 +273,7 @@ routes remain under `/api/v1` as before.
 
 ## Data model and migrations
 
-Latest head: `0005_chat_sessions`.
+Latest head: `0007_university_coords`.
 
 | Revision | Adds |
 |---|---|
@@ -271,6 +282,8 @@ Latest head: `0005_chat_sessions`.
 | `0003_inquiries_credits` | plans, subscriptions, credit ledger, inquiries, quotes |
 | `0004_match_diagnostics` | internal fallback/warning/rewrite diagnostics |
 | `0005_chat_sessions` | run context snapshot, chat sessions and messages |
+| `0006_universities` | Malaysian universities directory table and initial seed |
+| `0007_university_coords` | idempotent backfill of campus coordinates for all catalog universities |
 
 `0001` uses `Base.metadata.create_all`; later revisions use guarded DDL so they
 work on both fresh and existing databases.

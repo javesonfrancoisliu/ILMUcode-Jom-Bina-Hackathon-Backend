@@ -60,7 +60,6 @@ HARD RULES
 }"""
 
 PRICE_PATTERN = re.compile(r"RM\s?([0-9][0-9,]*)", re.IGNORECASE)
-MAX_TOKENS = 900
 
 
 class ChatOutput(BaseModel):
@@ -289,7 +288,7 @@ async def _chat_with_client(
         tools=MatchTools(profile, units, roommates),
         tool_specs=TOOL_SPECS,
         max_tool_calls=settings.chat_max_tool_calls,
-        max_tokens=MAX_TOKENS,
+        max_tokens=settings.chat_max_tokens,
         parse_fn=lambda content: _parse_chat_output(
             content, allowed_ids, settings.chat_max_reply_chars
         ),

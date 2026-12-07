@@ -328,3 +328,38 @@ async def test_run_match_commits_running_mid_run_and_rolls_back_on_error(
             assert "boom after dirty session" in failed.error
     finally:
         await engine.dispose()
+
+
+async def test_match_run_respects_configured_reuse_hours(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clear_jwks_cache()
+    base_url = Settings().database_url
+    await _postgres_or_skip(base_url)
+    await _seed_demo(base_url)
+
+    private_key, jwks_payload = _generate_rsa_jwk_pair()
+    monkeypatch.setattr("jwt.jwks_client.PyJWKClient.fetch_data", lambda self: jwks_payload)
+    aina = _auth(private_key, "demo_student_aina")
+
+    settings = Settings(
+        database_url=base_url,
+        clerk_jwks_url="https://clerk.test/.well-known/jwks.json",
+        clerk_issuer="https://clerk.test",
+        match_agent_enabled=False,
+        match_reuse_hours=0,
+    )
+    app = create_app(settings=settings)
+    async with (
+        app.router.lifespan_context(app),
+        AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client,
+    ):
+        first = await client.post("/api/v1/matches/run", headers=aina, json={})
+        assert first.status_code == 202
+        first_id = first.json()["run_id"]
+        await client.get(f"/api/v1/matches/runs/{first_id}", headers=aina)
+
+        second = await client.post("/api/v1/matches/run", headers=aina, json={})
+        assert second.status_code == 202
+        assert second.json()["reused"] is False
+        assert second.json()["run_id"] != first_id
