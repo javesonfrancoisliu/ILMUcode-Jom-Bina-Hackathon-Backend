@@ -11,6 +11,8 @@ class UniversityOut(BaseModel):
     name: str
     short_name: str | None = None
     type: str
+    lat: float | None = None
+    lng: float | None = None
 
 
 __all__ = ["UniversityOut"]

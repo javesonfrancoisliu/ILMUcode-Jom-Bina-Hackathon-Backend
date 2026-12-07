@@ -45,9 +45,20 @@ AMENITY_ALIASES: dict[str, str] = {
     "wi-fi": "wifi",
     "internet": "wifi",
     "washing machine": "washer",
+    "washing_machine": "washer",
     "laundry": "washer",
     "covered parking": "parking",
     "car park": "parking",
+}
+
+SLEEP_ALIASES: dict[str, str] = {
+    "early_bird": "early",
+    "night_owl": "late",
+}
+
+ROOM_TYPE_ALIASES: dict[str, str] = {
+    "middle": "single",
+    "shared": "sharing",
 }
 
 ROOM_TYPE_COMPAT: dict[str, dict[str, int]] = {
@@ -72,6 +83,31 @@ def normalize_amenity(value: str) -> str:
 def _norm(value: str | None) -> str:
     """Normalize a value for case-insensitive comparison."""
     return (value or "").strip().lower()
+
+
+def normalize_sleep(value: str | None) -> str:
+    """Normalize a sleep preference to its canonical form."""
+    key = _norm(value)
+    return SLEEP_ALIASES.get(key, key)
+
+
+def normalize_room_type(value: str | None) -> str:
+    """Normalize a room type to its canonical form."""
+    key = _norm(value)
+    return ROOM_TYPE_ALIASES.get(key, key)
+
+
+def _exceeds_commute_limit(profile: StudentProfileView, unit: UnitCandidate) -> bool:
+    """Return whether a unit exceeds the student's commute_max_minutes limit."""
+    max_commute = profile.prefs.commute_max_minutes
+    if max_commute is None or max_commute <= 0:
+        return False
+    minutes = (
+        unit.commute_minutes
+        if unit.commute_minutes is not None
+        else commute_minutes(profile, unit)
+    )
+    return minutes is not None and minutes > max_commute
 
 
 def haversine_km(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
@@ -123,6 +159,8 @@ def budget_score(profile: StudentProfileView, unit: UnitCandidate) -> int:
 
 def commute_score(profile: StudentProfileView, unit: UnitCandidate) -> int:
     """Score a unit by its distance from campus."""
+    if _exceeds_commute_limit(profile, unit):
+        return 0
     km = commute_km(profile, unit)
     if km is None:
         return 65
@@ -150,8 +188,8 @@ def amenities_score(profile: StudentProfileView, unit: UnitCandidate) -> int:
 
 def room_type_score(profile: StudentProfileView, unit: UnitCandidate) -> int:
     """Score how well a unit's room type matches the preference."""
-    wanted = _norm(profile.prefs.room_type)
-    actual = _norm(unit.room_type)
+    wanted = normalize_room_type(profile.prefs.room_type)
+    actual = normalize_room_type(unit.room_type)
     if not wanted or not actual:
         return 70
     if wanted == actual:
@@ -196,7 +234,9 @@ def unit_passes_filters(profile: StudentProfileView, unit: UnitCandidate) -> boo
     if (unit.available_from - profile.move_in_date).days > 30:
         return False
     wanted_gender = _norm(profile.prefs.gender)
-    return not (wanted_gender and _norm(unit.gender_policy) not in ("any", wanted_gender))
+    if wanted_gender and _norm(unit.gender_policy) not in ("any", wanted_gender):
+        return False
+    return not _exceeds_commute_limit(profile, unit)
 
 
 def roommate_passes_filters(
@@ -283,7 +323,7 @@ def _lifestyle_score(a: Prefs, b: Prefs) -> int:
     """Score shared lifestyle preferences between two students."""
     checks: list[float] = []
     if a.sleep and b.sleep:
-        checks.append(1.0 if _norm(a.sleep) == _norm(b.sleep) else 0.0)
+        checks.append(1.0 if normalize_sleep(a.sleep) == normalize_sleep(b.sleep) else 0.0)
     if a.cleanliness is not None and b.cleanliness is not None:
         checks.append(1 - abs(a.cleanliness - b.cleanliness) / 4)
     if a.smoking is not None and b.smoking is not None:
@@ -291,7 +331,9 @@ def _lifestyle_score(a: Prefs, b: Prefs) -> int:
     if a.guests and b.guests:
         checks.append(1.0 if _norm(a.guests) == _norm(b.guests) else 0.0)
     if a.room_type and b.room_type:
-        checks.append(1.0 if _norm(a.room_type) == _norm(b.room_type) else 0.0)
+        checks.append(
+            1.0 if normalize_room_type(a.room_type) == normalize_room_type(b.room_type) else 0.0
+        )
     if a.roommate_gender and b.gender:
         checks.append(1.0 if _norm(a.roommate_gender) in ("any", _norm(b.gender)) else 0.0)
     if not checks:

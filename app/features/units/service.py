@@ -18,6 +18,7 @@ from app.features.units.schemas import (
     PhotoOut,
     PropertyCreate,
     PropertyOut,
+    PropertyUpdate,
     PublicAgentSummary,
     PublicPropertyOut,
     PublicUnitDetail,
@@ -334,6 +335,27 @@ async def create_property(
         verified=agent_profile.verified_at is not None,
     )
     db.add(property_record)
+    await db.commit()
+    await db.refresh(property_record)
+    return _to_property_out(property_record)
+
+
+async def update_property(
+    db: AsyncSession,
+    property_id: str,
+    agent_user_id: str,
+    payload: PropertyUpdate,
+) -> PropertyOut:
+    property_record = await get_owned_property(db, property_id, agent_user_id)
+    updates = payload.model_dump(exclude_unset=True)
+    for field_name, value in updates.items():
+        if field_name in {"lat", "lng"} and value is not None:
+            setattr(property_record, field_name, Decimal(str(value)))
+            continue
+        if isinstance(value, str):
+            setattr(property_record, field_name, value.strip())
+            continue
+        setattr(property_record, field_name, value)
     await db.commit()
     await db.refresh(property_record)
     return _to_property_out(property_record)

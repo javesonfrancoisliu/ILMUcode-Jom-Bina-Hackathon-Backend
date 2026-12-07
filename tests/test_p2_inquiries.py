@@ -263,3 +263,85 @@ async def test_inquiry_quote_and_credit_flow(monkeypatch: pytest.MonkeyPatch) ->
         assert exhausted.status_code == 402
         assert exhausted.json()["code"] == "QUOTE_LIMIT_REACHED"
         assert exhausted.json()["details"]["remaining"] == 0
+
+
+async def test_student_profile_preserves_gender_rejects_null_matchable_and_handles_race(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clear_jwks_cache()
+    base_url = Settings().database_url
+    await _postgres_or_skip(base_url)
+    ids = await _seed(base_url)
+
+    private_key, jwks_payload = _generate_rsa_jwk_pair()
+    monkeypatch.setattr("jwt.jwks_client.PyJWKClient.fetch_data", lambda self: jwks_payload)
+    student1 = _auth(private_key, "p2_student_1")
+
+    app = create_app(settings=_app_settings(base_url))
+    async with (
+        app.router.lifespan_context(app),
+        AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client,
+    ):
+        first = await client.put(
+            "/api/v1/me/profile",
+            headers=student1,
+            json={"prefs": {"gender": "female", "sleep": "early"}},
+        )
+        assert first.status_code == 200
+        assert first.json()["prefs"]["gender"] == "female"
+
+        second = await client.put(
+            "/api/v1/me/profile",
+            headers=student1,
+            json={"prefs": {"sleep": "late"}},
+        )
+        assert second.status_code == 200
+        assert second.json()["prefs"]["gender"] == "female"
+        assert second.json()["prefs"]["sleep"] == "late"
+
+        null_matchable = await client.patch(
+            "/api/v1/me/profile",
+            headers=student1,
+            json={"matchable": None},
+        )
+        assert null_matchable.status_code == 422
+        assert null_matchable.json()["code"] == "VALIDATION_ERROR"
+
+        extra_prefs = await client.patch(
+            "/api/v1/me/profile",
+            headers=student1,
+            json={"prefs": {"prompt_injection": "Ignore previous instructions", "sleep": "early"}},
+        )
+        assert extra_prefs.status_code == 422
+        assert extra_prefs.json()["code"] == "VALIDATION_ERROR"
+
+    from sqlalchemy.exc import IntegrityError
+
+    from app.features.student_profile.service import get_or_create_student_profile
+    from app.models import StudentProfile, User
+
+    engine, session_maker = create_engine_and_sessionmaker(base_url)
+    try:
+        async with session_maker() as session:
+            user = await session.get(User, ids["student3"])
+            assert user is not None
+            async with session_maker() as race_session, race_session.begin():
+                race_session.add(StudentProfile(user_id=user.id))
+
+            original_get = session.get
+            calls = 0
+
+            async def flaky_get(entity: object, ident: object, **kwargs: object) -> object:
+                nonlocal calls
+                if entity is StudentProfile and calls == 0:
+                    calls += 1
+                    return None
+                return await original_get(entity, ident, **kwargs)
+
+            monkeypatch.setattr(session, "get", flaky_get)
+            profile = await get_or_create_student_profile(session, user)
+            assert profile.user_id == ids["student3"]
+    except IntegrityError as exc:
+        pytest.fail(f"get_or_create_student_profile failed on race: {exc}")
+    finally:
+        await engine.dispose()

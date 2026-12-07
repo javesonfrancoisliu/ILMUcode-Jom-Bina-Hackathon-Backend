@@ -207,3 +207,15 @@ def test_contains_contact_catches_phone_and_email() -> None:
     assert contains_contact("faizal@example.com")
     assert contains_contact("wa.me/60123")
     assert not contains_contact("RM680, 12 minutes to campus")
+
+
+def test_claims_missing_amenity_normalizes_and_ignores_negations() -> None:
+    with_aliases = make_unit(
+        "un_washer", amenities=["washing_machine", "air conditioner"]
+    )
+    without = make_unit("un_plain", amenities=["wifi"])
+
+    assert claims_missing_amenity("Includes washer and aircon", with_aliases) is False
+    assert claims_missing_amenity("Washing machine included", without) is True
+    assert claims_missing_amenity("No parking and not aircon", without) is False
+    assert claims_missing_amenity("Without washer", without) is False
