@@ -100,7 +100,9 @@ CHAT_MAX_MESSAGES_PER_SESSION=50
 CHAT_MAX_TOKENS=900
 
 NOMINATIM_BASE_URL=https://nominatim.openstreetmap.org
-NOMINATIM_USER_AGENT=RentAja/1.0 (https://rentaja-web.vercel.app)
+NOMINATIM_USER_AGENT=RentAja/1.0 (+https://rentaja-web.vercel.app)
+PHOTON_BASE_URL=https://photon.komoot.io
+SEED_IMAGE_BASE_URL=https://rentaja-web.vercel.app/seed
 ```
 
 Restart the API after editing `.env`; settings are cached in-process.

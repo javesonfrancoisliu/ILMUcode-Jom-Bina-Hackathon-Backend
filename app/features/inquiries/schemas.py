@@ -6,7 +6,22 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 InquiryStatus = Literal["open", "quoted", "closed"]
+InquiryMessageRole = Literal["student", "agent"]
 QuoteStatus = Literal["sent", "accepted", "declined", "expired"]
+
+
+class InquiryMessageCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    body: str = Field(min_length=1, max_length=1000)
+
+
+class InquiryMessageOut(BaseModel):
+    message_id: str
+    sender_role: InquiryMessageRole
+    sender_name: str
+    body: str
+    created_at: datetime
 
 
 class InquiryCreate(BaseModel):
@@ -44,6 +59,7 @@ class AgentInquiryOut(BaseModel):
     created_at: datetime
     quote_id: str | None = None
     quote_status: QuoteStatus | None = None
+    messages: list[InquiryMessageOut] = Field(default_factory=list)
 
 
 class QuoteCreate(BaseModel):
@@ -98,6 +114,7 @@ class StudentInquiryOut(BaseModel):
     status: InquiryStatus
     created_at: datetime
     quote: StudentQuoteOut | None = None
+    messages: list[InquiryMessageOut] = Field(default_factory=list)
 
 
 class AgentQuotaOut(BaseModel):
@@ -112,6 +129,9 @@ __all__ = [
     "AgentInquiryOut",
     "AgentQuotaOut",
     "InquiryCreate",
+    "InquiryMessageCreate",
+    "InquiryMessageOut",
+    "InquiryMessageRole",
     "InquiryOut",
     "InquiryStatus",
     "QuoteCreate",

@@ -98,4 +98,30 @@ class Quote(Base):
     )
 
 
-__all__ = ["Inquiry", "Quote"]
+class InquiryMessage(Base):
+    __tablename__ = "inquiry_messages"
+    __table_args__ = (
+        CheckConstraint(
+            "sender_role IN ('student','agent')",
+            name="ck_inquiry_messages_sender_role",
+        ),
+        Index("ix_inquiry_messages_inquiry_created", "inquiry_id", "created_at"),
+    )
+
+    id: Mapped[str] = mapped_column(
+        String(48), primary_key=True, default=lambda: new_id("imsg")
+    )
+    inquiry_id: Mapped[str] = mapped_column(
+        String(48), ForeignKey("inquiries.id", ondelete="CASCADE"), nullable=False
+    )
+    sender_id: Mapped[str] = mapped_column(
+        String(48), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    sender_role: Mapped[str] = mapped_column(String(16), nullable=False)
+    body: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
+
+
+__all__ = ["Inquiry", "InquiryMessage", "Quote"]

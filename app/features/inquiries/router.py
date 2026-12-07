@@ -10,6 +10,8 @@ from app.features.inquiries.schemas import (
     AgentInquiryOut,
     AgentQuotaOut,
     InquiryCreate,
+    InquiryMessageCreate,
+    InquiryMessageOut,
     InquiryOut,
     QuoteCreate,
     QuoteOut,
@@ -17,6 +19,7 @@ from app.features.inquiries.schemas import (
 )
 from app.features.inquiries.service import (
     create_inquiry,
+    create_inquiry_message,
     create_quote,
     get_agent_quota,
     list_agent_inquiries,
@@ -90,3 +93,17 @@ async def create_quote_route(
 ) -> QuoteOut:
     """Send a quote and spend one credit."""
     return await create_quote(db, agent, inquiry_id, payload)
+
+
+@inquiry_router.post(
+    "/inquiries/{inquiry_id}/messages",
+    response_model=InquiryMessageOut,
+    status_code=201,
+)
+async def create_inquiry_message_route(
+    inquiry_id: str,
+    payload: InquiryMessageCreate,
+    current_user: Annotated[User, Depends(require_role("student", "agent"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> InquiryMessageOut:
+    return await create_inquiry_message(db, current_user, inquiry_id, payload)

@@ -24,9 +24,44 @@ from app.models import (
 )
 from app.models.base import new_id, utcnow
 from app.runtime import run_async
+from app.shared.config import get_settings
 
-# Password from the docs (auth lands with Clerk; kept for parity).
 DEMO_PASSWORD = "Demo1234!"
+SEED_PHOTO_COUNT = 6
+LEGACY_DEMO_IMAGE_PREFIX = "https://images.rentaja.demo/"
+
+
+def build_seed_photo_urls(
+    *,
+    unit_index: int,
+    count: int = 3,
+    base_url: str | None = None,
+) -> list[str]:
+    resolved_base = (base_url or get_settings().seed_image_base_url).strip().rstrip("/")
+    return [
+        f"{resolved_base}/room-{((unit_index + offset) % SEED_PHOTO_COUNT) + 1}.jpg"
+        for offset in range(count)
+    ]
+
+
+async def _refresh_legacy_demo_photos(session: AsyncSession) -> int:
+    legacy_rows = list(
+        (
+            await session.scalars(
+                select(UnitPhoto)
+                .where(UnitPhoto.url.like(f"{LEGACY_DEMO_IMAGE_PREFIX}%"))
+                .order_by(UnitPhoto.unit_id, UnitPhoto.position)
+            )
+        ).all()
+    )
+    if not legacy_rows:
+        return 0
+    unit_positions: dict[str, int] = {}
+    for row in legacy_rows:
+        unit_idx = unit_positions.setdefault(row.unit_id, len(unit_positions))
+        urls = build_seed_photo_urls(unit_index=unit_idx, count=max(row.position + 1, 3))
+        row.url = urls[row.position]
+    return len(legacy_rows)
 
 
 async def _link_existing(
@@ -64,14 +99,18 @@ async def seed(
     async with SessionLocal() as session:
         existing = await session.scalar(select(User).where(User.email == "aina@student.demo"))
         if existing is not None:
+            refreshed_photos = await _refresh_legacy_demo_photos(session)
             if student_clerk_sub or agent_clerk_sub:
                 await _link_existing(
                     session,
                     student_clerk_sub=student_clerk_sub,
                     agent_clerk_sub=agent_clerk_sub,
                 )
+            if refreshed_photos or student_clerk_sub or agent_clerk_sub:
                 await session.commit()
-                print("Seed already applied; linked Clerk subjects.")
+                print(
+                    f"Seed already applied; updated {refreshed_photos} placeholder photo(s)."
+                )
             else:
                 print("Seed already applied (aina@student.demo exists). Nothing to do.")
             return
@@ -341,6 +380,7 @@ async def seed(
              ["wifi", "aircon", "parking"]),
         ]
         photos = []
+        published_index = 0
         for prop, title, rent, deposit, available, lease, gender, room_type, status, amenities in unit_specs:
             unit = Unit(
                 id=new_id("un"),
@@ -358,15 +398,20 @@ async def seed(
             session.add(unit)
             await session.flush()
             if status == "published":
-                for position in range(3):
+                unit_urls = build_seed_photo_urls(
+                    unit_index=published_index,
+                    count=3,
+                )
+                for position, url in enumerate(unit_urls):
                     photos.append(
                         UnitPhoto(
                             id=new_id("pho"),
                             unit_id=unit.id,
-                            url=f"https://images.rentaja.demo/{unit.id}/{position + 1}.jpg",
+                            url=url,
                             position=position,
                         )
                     )
+                published_index += 1
         session.add_all(photos)
         await session.commit()
 

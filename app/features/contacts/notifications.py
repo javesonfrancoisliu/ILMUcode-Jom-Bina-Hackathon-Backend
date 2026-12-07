@@ -50,6 +50,15 @@ async def notify_new_contact_request(
                     "text": "\n".join(lines),
                 },
             )
+            if 400 <= response.status_code < 500:
+                logger.warning(
+                    "contact_notification_rejected",
+                    agent_id=agent_user.id,
+                    request_id=request.id,
+                    status_code=response.status_code,
+                    reason=response.text[:200],
+                )
+                return
             response.raise_for_status()
     except Exception:
         logger.warning(

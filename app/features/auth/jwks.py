@@ -1,5 +1,6 @@
 import asyncio
 import json
+import threading
 from dataclasses import dataclass
 from functools import lru_cache
 
@@ -10,6 +11,10 @@ from jwt import PyJWKClient, PyJWKClientConnectionError, PyJWTError
 from app.shared import AppError, Settings, UserRole
 
 auth_logger = structlog.get_logger("rentaja.auth")
+JWKS_CACHE_TTL_SECONDS = 3600
+JWKS_TIMEOUT_SECONDS = 5
+_locks_guard = threading.Lock()
+_jwks_locks: dict[str, threading.Lock] = {}
 
 
 @dataclass(frozen=True)
@@ -17,15 +22,52 @@ class ClerkClaims:
     sub: str
     email: str | None
     role: UserRole
+    full_name: str | None = None
 
 
 @lru_cache(maxsize=8)
 def _get_jwk_client(jwks_url: str) -> PyJWKClient:
-    return PyJWKClient(jwks_url, cache_jwk_set=True, lifespan=300)
+    return PyJWKClient(
+        jwks_url,
+        cache_keys=True,
+        cache_jwk_set=True,
+        lifespan=JWKS_CACHE_TTL_SECONDS,
+        timeout=JWKS_TIMEOUT_SECONDS,
+    )
+
+
+def _get_jwks_lock(jwks_url: str) -> threading.Lock:
+    with _locks_guard:
+        lock = _jwks_locks.get(jwks_url)
+        if lock is None:
+            lock = threading.Lock()
+            _jwks_locks[jwks_url] = lock
+        return lock
 
 
 def clear_jwks_cache() -> None:
     _get_jwk_client.cache_clear()
+    with _locks_guard:
+        _jwks_locks.clear()
+
+
+def _extract_full_name(payload: dict[str, object]) -> str | None:
+    raw_name = payload.get("name")
+    if isinstance(raw_name, str) and raw_name.strip():
+        return raw_name.strip()[:120]
+    first = payload.get("first_name") or payload.get("given_name")
+    last = payload.get("last_name") or payload.get("family_name")
+    parts = [
+        part.strip()
+        for part in (first, last)
+        if isinstance(part, str) and part.strip()
+    ]
+    if parts:
+        return " ".join(parts)[:120]
+    username = payload.get("username")
+    if isinstance(username, str) and username.strip():
+        return username.strip()[:120]
+    return None
 
 
 def _extract_role(payload: dict[str, object]) -> UserRole:
@@ -48,7 +90,8 @@ def _decode_sync(
     audience: str,
 ) -> dict[str, object]:
     client = _get_jwk_client(jwks_url)
-    signing_key = client.get_signing_key_from_jwt(token)
+    with _get_jwks_lock(jwks_url):
+        signing_key = client.get_signing_key_from_jwt(token)
     if audience:
         decoded = jwt.decode(
             token,
@@ -118,4 +161,5 @@ async def verify_clerk_token(token: str, settings: Settings) -> ClerkClaims:
         sub=sub.strip(),
         email=email,
         role=_extract_role(payload),
+        full_name=_extract_full_name(payload),
     )

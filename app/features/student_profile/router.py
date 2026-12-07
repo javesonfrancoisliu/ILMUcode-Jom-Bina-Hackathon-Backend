@@ -28,7 +28,9 @@ async def get_my_student_profile(
 ) -> StudentProfileOut:
     """Return my student profile."""
     profile = await get_or_create_student_profile(db, student)
-    return StudentProfileOut.model_validate(profile)
+    return StudentProfileOut.model_validate(profile).model_copy(
+        update={"full_name": student.full_name}
+    )
 
 
 @student_profile_router.put("", response_model=StudentProfileOut)
@@ -40,7 +42,9 @@ async def update_my_student_profile(
 ) -> StudentProfileOut:
     """Update my student profile."""
     profile = await update_student_profile(db, student, payload)
-    return StudentProfileOut.model_validate(profile)
+    return StudentProfileOut.model_validate(profile).model_copy(
+        update={"full_name": student.full_name}
+    )
 
 
 @student_profile_router.patch("/visibility", response_model=StudentProfileOut)
@@ -51,4 +55,6 @@ async def update_my_student_visibility(
 ) -> StudentProfileOut:
     """Update my student visibility."""
     profile = await update_student_visibility(db, student, payload.matchable)
-    return StudentProfileOut.model_validate(profile)
+    return StudentProfileOut.model_validate(profile).model_copy(
+        update={"full_name": student.full_name}
+    )
