@@ -741,3 +741,89 @@ async def test_placeholder_sync_collision_after_recreation(
             "CONFLICT",
             sync_res.headers.get("x-trace-id"),
         )
+
+
+async def test_onboarding_role_selection_and_admin_claim_sync(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clear_jwks_cache()
+    base_settings = Settings()
+    await _reset_and_seed_auth_users(base_settings.database_url)
+
+    private_key, jwks_payload = _generate_rsa_jwk_pair()
+    monkeypatch.setattr(
+        "jwt.jwks_client.PyJWKClient.fetch_data",
+        lambda self: jwks_payload,
+    )
+
+    settings = Settings(
+        database_url=base_settings.database_url,
+        clerk_jwks_url="https://clerk.test/.well-known/jwks.json",
+        clerk_issuer="https://clerk.test",
+    )
+    app = create_app(settings=settings)
+
+    student_token = _sign_token(
+        private_key,
+        sub="clerk_onboarding_student",
+        email="onboarding.user@rentaja.demo",
+    )
+    promoted_admin_token = _sign_token(
+        private_key,
+        sub="clerk_onboarding_student",
+        email="onboarding.user@rentaja.demo",
+        public_metadata={"role": "admin"},
+    )
+
+    async with (
+        app.router.lifespan_context(app),
+        AsyncClient(
+            transport=ASGITransport(app=app),
+            base_url="http://test",
+        ) as client,
+    ):
+        unauth_res = await client.post("/api/v1/me/role", json={"role": "agent"})
+        assert unauth_res.status_code == 401
+
+        forbidden_role_res = await client.post(
+            "/api/v1/me/role",
+            headers={"Authorization": f"Bearer {student_token}"},
+            json={"role": "admin"},
+        )
+        assert forbidden_role_res.status_code == 422
+
+        agent_res = await client.post(
+            "/api/v1/me/role",
+            headers={"Authorization": f"Bearer {student_token}"},
+            json={"role": "agent"},
+        )
+        assert agent_res.status_code == 200
+        assert agent_res.json()["role"] == "agent"
+
+        agent_profile_res = await client.get(
+            "/api/v1/me/agent-profile",
+            headers={"Authorization": f"Bearer {student_token}"},
+        )
+        assert agent_profile_res.status_code == 200
+
+        student_res = await client.post(
+            "/api/v1/me/role",
+            headers={"Authorization": f"Bearer {student_token}"},
+            json={"role": "student"},
+        )
+        assert student_res.status_code == 200
+        assert student_res.json()["role"] == "student"
+
+        admin_me_res = await client.get(
+            "/api/v1/me",
+            headers={"Authorization": f"Bearer {promoted_admin_token}"},
+        )
+        assert admin_me_res.status_code == 200
+        assert admin_me_res.json()["role"] == "admin"
+
+        admin_downgrade_res = await client.post(
+            "/api/v1/me/role",
+            headers={"Authorization": f"Bearer {promoted_admin_token}"},
+            json={"role": "student"},
+        )
+        assert admin_downgrade_res.status_code == 403
