@@ -13,16 +13,33 @@ from app.features.inquiries.schemas import (
     InquiryOut,
     QuoteCreate,
     QuoteOut,
+    StudentInquiryOut,
 )
 from app.features.inquiries.service import (
     create_inquiry,
     create_quote,
     get_agent_quota,
     list_agent_inquiries,
+    list_student_inquiries,
 )
 from app.shared import CursorPage, User, get_db
 
 inquiry_router = APIRouter(tags=["inquiries"])
+
+
+@inquiry_router.get("/inquiries", response_model=CursorPage[StudentInquiryOut])
+async def list_student_inquiries_route(
+    student: Annotated[User, Depends(require_role("student"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
+    cursor: str | None = None,
+) -> CursorPage[StudentInquiryOut]:
+    return await list_student_inquiries(
+        db,
+        student_id=student.id,
+        limit=limit,
+        cursor=cursor,
+    )
 
 
 @inquiry_router.post("/inquiries", response_model=InquiryOut, status_code=201)

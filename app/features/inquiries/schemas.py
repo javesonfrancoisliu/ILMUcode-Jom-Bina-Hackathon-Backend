@@ -73,6 +73,33 @@ class QuoteOut(BaseModel):
     credits_remaining: int
 
 
+class StudentQuoteOut(BaseModel):
+    quote_id: str
+    status: QuoteStatus
+    rent_sen: int
+    deposit_sen: int
+    move_in: date | None = None
+    includes: list[str]
+    note: str | None = None
+    expires_at: datetime
+    created_at: datetime
+
+
+class StudentInquiryOut(BaseModel):
+    inquiry_id: str
+    unit_id: str
+    unit_title: str | None = None
+    unit_area: str
+    unit_rent_sen: int
+    agent_id: str
+    agent_name: str | None = None
+    intent: str
+    message: str | None = None
+    status: InquiryStatus
+    created_at: datetime
+    quote: StudentQuoteOut | None = None
+
+
 class AgentQuotaOut(BaseModel):
     """Agent plan and quote-credit balance."""
     plan_id: str
@@ -90,4 +117,6 @@ __all__ = [
     "QuoteCreate",
     "QuoteOut",
     "QuoteStatus",
+    "StudentInquiryOut",
+    "StudentQuoteOut",
 ]
