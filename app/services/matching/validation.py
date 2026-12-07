@@ -23,6 +23,7 @@ from app.services.matching.scoring import (
     _deterministic_why,
     band_for,
     commute_km,
+    fallback_bundles,
     normalize_amenity,
     roommate_fit,
     unit_fit,
@@ -251,3 +252,22 @@ def validate_bundles(
             break
 
     return validated, warnings
+
+
+def backfill_bundles(
+    profile: StudentProfileView,
+    units: list[UnitCandidate],
+    roommates: list[RoommateCandidate],
+    bundles: list[dict[str, Any]],
+    max_bundles: int = 3,
+) -> list[dict[str, Any]]:
+    target = min(max_bundles, len(units))
+    if len(bundles) >= target:
+        return bundles
+    seen = {bundle["unit_id"] for bundle in bundles}
+    missing_units = [unit for unit in units if unit.unit_id not in seen]
+    needed = target - len(bundles)
+    extras = fallback_bundles(profile, missing_units, roommates, max_bundles=needed)
+    combined = [*bundles, *extras[:needed]]
+    combined.sort(key=lambda bundle: -int(bundle["score"]))
+    return combined

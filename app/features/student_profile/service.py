@@ -36,7 +36,8 @@ async def update_student_profile(
     profile = await get_or_create_student_profile(db, user)
     changes = payload.model_dump(exclude_unset=True)
     full_name_update = changes.pop("full_name", None)
-    db_user = await db.get(User, user.id) if "full_name" in payload.model_fields_set else None
+    has_full_name_update = "full_name" in payload.model_fields_set
+    db_user = await db.get(User, user.id) if has_full_name_update else None
     for field, value in changes.items():
         if field in ("prefs", "matchable") and value is None:
             continue
@@ -60,10 +61,18 @@ async def update_student_profile(
             message="budget_min must be less than or equal to budget_max.",
             details={"budget_min": profile.budget_min, "budget_max": profile.budget_max},
         )
-    if db_user is not None and full_name_update is not None:
-        db_user.full_name = full_name_update
-        user.full_name = full_name_update
-    if changes or (db_user is not None and full_name_update is not None):
+    name_changed = False
+    if db_user is not None and has_full_name_update:
+        normalized_full_name = (
+            full_name_update.strip() or None
+            if isinstance(full_name_update, str)
+            else None
+        )
+        if db_user.full_name != normalized_full_name:
+            db_user.full_name = normalized_full_name
+            user.full_name = normalized_full_name
+            name_changed = True
+    if changes or name_changed:
         profile.updated_at = utcnow()
         await db.commit()
         await db.refresh(profile)

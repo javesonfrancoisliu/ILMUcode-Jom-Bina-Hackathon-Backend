@@ -47,7 +47,7 @@ class StudentProfileUpdate(BaseModel):
     """Partial update payload for the student profile."""
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
-    full_name: str | None = Field(default=None, min_length=1, max_length=120)
+    full_name: str | None = Field(default=None, max_length=120)
     university: str | None = Field(default=None, max_length=120)
     budget_min: int | None = Field(default=None, ge=0, le=2_147_483_647)
     budget_max: int | None = Field(default=None, ge=0, le=2_147_483_647)

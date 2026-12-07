@@ -37,7 +37,7 @@ from app.services.matching.scoring import (
     rank_roommates,
     rank_units,
 )
-from app.services.matching.validation import validate_bundles
+from app.services.matching.validation import backfill_bundles, validate_bundles
 from app.services.universities import load_directory
 from app.shared.config import Settings, get_settings
 
@@ -401,6 +401,15 @@ async def run_match(
                 student, ranked_units, ranked_roommates, raw_bundles, settings.match_max_bundles
             )
             used_llm = False
+        elif len(bundles) < min(settings.match_max_bundles, len(ranked_units)):
+            bundles = backfill_bundles(
+                student,
+                ranked_units,
+                ranked_roommates,
+                bundles,
+                settings.match_max_bundles,
+            )
+            warnings = [*warnings, "Backfilled remaining bundles with deterministic scoring."]
         if warnings:
             logger.info("matching validation warnings: %s", warnings)
 
@@ -442,6 +451,7 @@ async def run_match(
             "warnings": list(warnings),
             "rewrite_count": rewrite_count,
             "bundle_count": len(bundles),
+            "published_unit_count": len(units),
         }
         run.context = {
             "profile": student.model_dump(mode="json"),

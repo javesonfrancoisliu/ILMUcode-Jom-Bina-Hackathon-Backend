@@ -3,10 +3,10 @@
 from datetime import timedelta
 from typing import cast
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import MatchBundle, MatchRun, StudentProfile
+from app.models import MatchBundle, MatchRun, StudentProfile, Unit
 from app.services.matching.schemas import AgentSummary, Band, BundleResult
 from app.services.matching.service import missing_questions, relaxation_suggestions
 from app.shared import utcnow
@@ -19,6 +19,9 @@ async def find_reusable_run(
     reuse_hours: int = 24,
 ) -> MatchRun | None:
     """Return a recent reusable run for this student, if any."""
+    profile_updated_at = await db.scalar(
+        select(StudentProfile.updated_at).where(StudentProfile.user_id == student_id)
+    )
     in_flight = await db.scalar(
         select(MatchRun)
         .where(
@@ -28,12 +31,21 @@ async def find_reusable_run(
         .order_by(MatchRun.created_at.desc())
         .limit(1)
     )
-    if in_flight is not None:
+    if in_flight is not None and (
+        profile_updated_at is None or in_flight.created_at >= profile_updated_at
+    ):
         return in_flight
     if reuse_hours <= 0:
         return None
 
     cutoff = utcnow() - timedelta(hours=reuse_hours)
+    latest_unit_created_at = await db.scalar(
+        select(func.max(Unit.created_at)).where(Unit.status == "published")
+    )
+    for timestamp in (profile_updated_at, latest_unit_created_at):
+        if timestamp is not None and timestamp > cutoff:
+            cutoff = timestamp
+
     recent: MatchRun | None = await db.scalar(
         select(MatchRun)
         .where(
@@ -44,6 +56,13 @@ async def find_reusable_run(
         .order_by(MatchRun.created_at.desc())
         .limit(1)
     )
+    if recent is None:
+        return None
+    published_count = (
+        await db.scalar(select(func.count(Unit.id)).where(Unit.status == "published")) or 0
+    )
+    if (recent.diagnostics or {}).get("published_unit_count") != published_count:
+        return None
     return recent
 
 
