@@ -4,6 +4,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.features.student_profile.schemas import StudentProfileUpdate
 from app.models import StudentProfile
+from app.services.universities import load_directory
 from app.shared import AppError, User, utcnow
 
 
@@ -29,6 +30,10 @@ async def update_student_profile(
     for field, value in changes.items():
         if field == "prefs" and value is None:
             continue
+        if field == "university" and isinstance(value, str) and value:
+            resolved = (await load_directory(db)).resolve(value)
+            if resolved is not None:
+                value = resolved.name
         setattr(profile, field, value)
     if (
         profile.budget_min is not None

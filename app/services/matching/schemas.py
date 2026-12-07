@@ -31,6 +31,8 @@ class StudentProfileView(BaseModel):
     """Student profile as seen by the scoring and LLM layers."""
     student_id: str
     university: str
+    campus_lat: float | None = None
+    campus_lng: float | None = None
     budget_min_sen: int
     budget_max_sen: int
     move_in_date: date

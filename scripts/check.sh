@@ -10,8 +10,10 @@ TARGETS=(
   app/shared
   app/features
   app/services/matching
+  app/services/universities
   app/main.py
   tests/test_p1_health.py
+  tests/test_p1_universities.py
   tests/test_p1_auth.py
   tests/test_p1_units.py
   tests/test_p1_quota.py

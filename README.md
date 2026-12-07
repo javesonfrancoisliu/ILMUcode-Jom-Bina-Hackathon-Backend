@@ -148,9 +148,11 @@ To attach the seeded demo accounts to real Clerk users:
 - `GET/PUT/PATCH /api/v1/me/profile`
 - `PATCH /api/v1/me/profile/visibility`
 - `GET/PUT/PATCH /api/v1/me/agent-profile`
+- `GET /api/v1/universities` (public Malaysian university directory supporting `?q=` and `?type=`)
 
 Profiles hold university, budget range, move-in date, lease length, preferences,
-bio, phone and channel opt-ins. Budget ordering is validated on the merged
+bio, phone and channel opt-ins. Matching resolves campus coordinates from the
+DB `universities` table (`0006_universities`), normalizing short codes and aliases. Budget ordering is validated on the merged
 profile.
 
 ### Matching

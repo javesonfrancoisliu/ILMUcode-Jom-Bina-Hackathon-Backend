@@ -38,6 +38,7 @@ from app.services.matching.scoring import (
     rank_units,
 )
 from app.services.matching.validation import validate_bundles
+from app.services.universities import load_directory
 from app.shared.config import Settings, get_settings
 
 logger = logging.getLogger(__name__)
@@ -276,9 +277,13 @@ async def run_match(
                 missing_info=questions,
             )
 
+        directory = await load_directory(session)
+        campus = directory.resolve(profile.university)
         student = StudentProfileView(
             student_id=user.id,
-            university=profile.university or "",
+            university=campus.name if campus else (profile.university or ""),
+            campus_lat=campus.lat if campus else None,
+            campus_lng=campus.lng if campus else None,
             budget_min_sen=profile.budget_min or 0,
             budget_max_sen=profile.budget_max or 0,
             move_in_date=profile.move_in_date,
@@ -316,6 +321,10 @@ async def run_match(
         roommates = [
             _to_roommate(sp, u) for sp, u in roommate_rows if _roommate_ready(sp)
         ]
+        for roommate in roommates:
+            known = directory.resolve(roommate.university)
+            if known is not None:
+                roommate.university = known.name
 
         add_step(f"Searched {len(units)} units")
         add_step(f"Scored {len(roommates)} roommates")

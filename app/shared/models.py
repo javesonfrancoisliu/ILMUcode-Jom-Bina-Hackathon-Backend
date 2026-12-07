@@ -19,6 +19,7 @@ from app.models import (
     Subscription,
     Unit,
     UnitPhoto,
+    University,
     User,
 )
 from app.models.base import new_id, utcnow
@@ -47,6 +48,7 @@ __all__ = [
     "Unit",
     "UnitPhoto",
     "UnitStatus",
+    "University",
     "User",
     "UserRole",
     "UserStatus",

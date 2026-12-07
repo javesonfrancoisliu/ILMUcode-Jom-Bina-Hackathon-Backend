@@ -37,19 +37,6 @@ ROOMMATE_WEIGHTS: dict[str, int] = {
     "lifestyle": 20,
 }
 
-# Campus centroids used for the commute component. Add new campuses here.
-UNIVERSITY_COORDS: dict[str, tuple[float, float]] = {
-    "sunway": (3.0665, 101.6036),
-    "sunway university": (3.0665, 101.6036),
-    "taylor's": (3.0620, 101.6160),
-    "taylors": (3.0620, 101.6160),
-    "monash": (3.0640, 101.6010),
-    "um": (3.1209, 101.6538),
-    "universiti malaya": (3.1209, 101.6538),
-    "apu": (3.0550, 101.6980),
-    "utm kl": (3.1720, 101.7200),
-}
-
 AMENITY_ALIASES: dict[str, str] = {
     "air-conditioner": "aircon",
     "air conditioner": "aircon",
@@ -99,17 +86,16 @@ def haversine_km(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
     return 2 * radius * math.asin(math.sqrt(a))
 
 
-def campus_coords(university: str) -> tuple[float, float] | None:
-    """Return the campus centroid for a university, if known."""
-    return UNIVERSITY_COORDS.get(_norm(university))
-
-
 def commute_km(profile: StudentProfileView, unit: UnitCandidate) -> float | None:
     """Return the distance from campus to a unit, if both are known."""
-    coords = campus_coords(profile.university)
-    if coords is None or unit.lat is None or unit.lng is None:
+    if (
+        profile.campus_lat is None
+        or profile.campus_lng is None
+        or unit.lat is None
+        or unit.lng is None
+    ):
         return None
-    return haversine_km(coords[0], coords[1], unit.lat, unit.lng)
+    return haversine_km(profile.campus_lat, profile.campus_lng, unit.lat, unit.lng)
 
 
 def commute_minutes(profile: StudentProfileView, unit: UnitCandidate) -> int | None:
