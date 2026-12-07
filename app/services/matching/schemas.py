@@ -5,7 +5,9 @@ from __future__ import annotations
 from datetime import date
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator
+
+from app.shared import normalize_profile_tag, normalize_profile_tags
 
 RunStatus = Literal["queued", "running", "complete", "needs_input", "no_match", "failed"]
 Band = Literal["strong", "good", "stretch"]
@@ -25,6 +27,45 @@ class Prefs(BaseModel):
     smoking: bool | None = None
     guests: str | None = Field(default=None, max_length=16)
     room_type: str | None = Field(default=None, max_length=16)
+    nationality: str | None = Field(default=None, max_length=60)
+    race: str | None = Field(default=None, max_length=48)
+    languages: list[str] = Field(default_factory=list, max_length=8)
+    hobbies: list[str] = Field(default_factory=list, max_length=10)
+
+    @field_validator("nationality", "race", mode="before")
+    @classmethod
+    def coerce_optional_background(
+        cls, value: object, info: ValidationInfo
+    ) -> str | None:
+        if not isinstance(value, str):
+            return None
+        cleaned = " ".join(value.split())
+        if not cleaned:
+            return None
+        max_len = 48 if info.field_name == "race" else 60
+        try:
+            return normalize_profile_tag(
+                cleaned, max_length=max_len, allow_prefer_not_to_say=True
+            )
+        except ValueError:
+            return None
+
+    def public(self) -> dict[str, Any]:
+        """Return the safe LLM view of preferences without sensitive race metadata."""
+        return self.model_dump(mode="json", exclude={"race"})
+
+    @field_validator("languages", "hobbies", mode="before")
+    @classmethod
+    def coerce_tag_list(cls, value: object, info: ValidationInfo) -> list[str]:
+        if not isinstance(value, list):
+            return []
+        max_items = 8 if info.field_name == "languages" else 10
+        return normalize_profile_tags(
+            [item for item in value if isinstance(item, str)],
+            max_items=max_items,
+            max_length=32,
+            strict=False,
+        )
 
 
 class StudentProfileView(BaseModel):
@@ -87,7 +128,7 @@ class RoommateCandidate(BaseModel):
 
     def public(self) -> dict[str, Any]:
         """Return the safe, JSON-ready view of this candidate."""
-        return self.model_dump(mode="json")
+        return self.model_dump(mode="json", exclude={"prefs"}) | {"prefs": self.prefs.public()}
 
 
 class AgentSummary(BaseModel):

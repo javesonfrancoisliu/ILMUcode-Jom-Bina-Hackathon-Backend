@@ -670,3 +670,41 @@ async def test_inquiry_messages_and_student_display_name(
         )
         assert null_cleared.status_code == 200
         assert null_cleared.json()["full_name"] is None
+
+        profile_traits_res = await client.put(
+            "/api/v1/me/profile",
+            headers=student1,
+            json={
+                "prefs": {
+                    "nationality": "malaysian",
+                    "race": "prefer not to say",
+                    "languages": ["english", "  ENGLISH ", "bahasa melayu"],
+                    "hobbies": ["gym & FITNESS", "board games", "Board Games"],
+                }
+            },
+        )
+        assert profile_traits_res.status_code == 200
+        saved_prefs = profile_traits_res.json()["prefs"]
+        assert saved_prefs["nationality"] == "Malaysian"
+        assert saved_prefs["race"] == "prefer_not_to_say"
+        assert saved_prefs["languages"] == ["English", "Bahasa Melayu"]
+        assert saved_prefs["hobbies"] == ["Gym & Fitness", "Board Games"]
+
+        partial_prefs_res = await client.put(
+            "/api/v1/me/profile",
+            headers=student1,
+            json={"prefs": {"amenities": ["wifi"]}},
+        )
+        assert partial_prefs_res.status_code == 200
+        merged_prefs = partial_prefs_res.json()["prefs"]
+        assert merged_prefs["nationality"] == "Malaysian"
+        assert merged_prefs["race"] == "prefer_not_to_say"
+        assert merged_prefs["languages"] == ["English", "Bahasa Melayu"]
+        assert merged_prefs["hobbies"] == ["Gym & Fitness", "Board Games"]
+
+        unsafe_trait_res = await client.put(
+            "/api/v1/me/profile",
+            headers=student1,
+            json={"prefs": {"hobbies": ["<script>alert(1)</script>"]}},
+        )
+        assert unsafe_trait_res.status_code == 422

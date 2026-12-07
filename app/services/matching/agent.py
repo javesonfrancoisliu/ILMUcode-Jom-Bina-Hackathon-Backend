@@ -55,7 +55,10 @@ HARD RULES
    inside human-readable prose (`why`, `tradeoffs`, `verify_next`). Refer to
    units by title/area and roommates by first name; keep `unit_id` and
    `roommate_ids` JSON keys intact for machine mapping.
-9. Output ONLY a JSON object matching this schema, with no prose or fences:
+9. When explaining roommate compatibility, highlight shared spoken languages or
+   hobbies factually when present; never stereotype, rank negatively, or expose
+   raw race labels in explanations.
+10. Output ONLY a JSON object matching this schema, with no prose or fences:
 {
   "bundles": [
     {
@@ -146,7 +149,7 @@ def build_messages(
             "budget_max_sen": profile.budget_max_sen,
             "move_in_date": str(profile.move_in_date),
             "lease_months": profile.lease_months,
-            "prefs": profile.prefs.model_dump(),
+            "prefs": profile.prefs.public(),
         },
         "candidate_units": [u.public() for u in units],
         "candidate_roommates": [r.public() for r in roommates],

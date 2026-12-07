@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from datetime import date
 
+from app.services.matching.schemas import Prefs
 from app.services.matching.scoring import (
+    _deterministic_why,
     amenities_score,
     band_for,
     budget_score,
@@ -274,3 +276,103 @@ def test_commute_minutes_applies_road_detour_factor_for_distant_areas() -> None:
     ranked_ids = {u.unit_id for u in rank_units(profile, [sunway, sri_petaling], limit=8)}
     assert "un_sunway" in ranked_ids
     assert "un_sp" not in ranked_ids
+
+
+def test_normalize_profile_tags_enforces_capitalization_and_safe_chars() -> None:
+    import pytest
+
+    from app.shared import normalize_profile_tag, normalize_profile_tags
+
+    assert normalize_profile_tag("  bahasa   melayu ") == "Bahasa Melayu"
+    assert normalize_profile_tag("gym & FITNESS") == "Gym & Fitness"
+    assert normalize_profile_tag("k-pop") == "K-Pop"
+    assert (
+        normalize_profile_tag("prefer not to say", allow_prefer_not_to_say=True)
+        == "prefer_not_to_say"
+    )
+    assert normalize_profile_tags(
+        ["english", "  ENGLISH ", "bahasa melayu"], max_items=5
+    ) == ["English", "Bahasa Melayu"]
+
+    with pytest.raises(ValueError):
+        normalize_profile_tag("<script>alert(1)</script>")
+
+
+def test_roommate_affinity_scores_shared_languages_and_hobbies_safely() -> None:
+    profile = make_profile(
+        prefs=make_profile().prefs.model_copy(
+            update={
+                "nationality": "Malaysian",
+                "race": "Malay",
+                "languages": ["English", "Bahasa Melayu"],
+                "hobbies": ["Badminton", "Reading"],
+            }
+        )
+    )
+    high_affinity = make_roommate(
+        "stu_high",
+        prefs=make_roommate().prefs.model_copy(
+            update={
+                "nationality": "Malaysian",
+                "race": "Chinese",
+                "languages": ["English", "Mandarin"],
+                "hobbies": ["Badminton", "Gaming"],
+            }
+        ),
+    )
+    low_affinity = make_roommate(
+        "stu_low",
+        prefs=make_roommate().prefs.model_copy(
+            update={
+                "nationality": "Japanese",
+                "race": "prefer_not_to_say",
+                "languages": ["Japanese"],
+                "hobbies": ["Surfing"],
+            }
+        ),
+    )
+    legacy_roommate = make_roommate("stu_legacy")
+
+    high_score, high_breakdown = roommate_fit(profile, high_affinity)
+    low_score, low_breakdown = roommate_fit(profile, low_affinity)
+    _, legacy_breakdown = roommate_fit(profile, legacy_roommate)
+
+    assert high_breakdown["affinity"] > low_breakdown["affinity"]
+    assert high_score > low_score
+    assert legacy_breakdown["affinity"] == 65
+
+
+def test_prefs_coercion_redacts_race_and_bounds_deterministic_why() -> None:
+    legacy = Prefs.model_validate({"race": "A" * 55, "nationality": "Malaysian"})
+    assert legacy.race is None
+    assert legacy.nationality == "Malaysian"
+
+    roommate = make_roommate(
+        "stu_redacted",
+        prefs=make_roommate().prefs.model_copy(
+            update={
+                "nationality": "Malaysian",
+                "race": "Malay",
+                "languages": ["English" + " Language" * 2],
+                "hobbies": ["Badminton" + " Club" * 3],
+            }
+        ),
+    )
+    public_payload = roommate.public()
+    assert "race" not in public_payload["prefs"]
+
+    long_profile = make_profile(
+        university="Very Long University Name Across Multiple Campuses In Klang Valley Malaysia",
+        prefs=make_profile().prefs.model_copy(
+            update={
+                "languages": ["English" + " Language" * 2],
+                "hobbies": ["Badminton" + " Club" * 3],
+            }
+        ),
+    )
+    long_unit = make_unit(
+        "un_long",
+        area="Ultra Long Neighborhood Name Near Putra Heights And Subang Jaya Selangor Malaysia",
+    )
+    why = _deterministic_why(long_profile, long_unit, [(roommate, 92)])
+    assert 0 < len(why) <= 320

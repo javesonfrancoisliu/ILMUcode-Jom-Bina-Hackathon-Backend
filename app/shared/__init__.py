@@ -35,9 +35,15 @@ from app.shared.models import (
     new_id,
     utcnow,
 )
+from app.shared.normalization import (
+    PREFER_NOT_TO_SAY,
+    normalize_profile_tag,
+    normalize_profile_tags,
+)
 from app.shared.pagination import CursorPage
 
 __all__ = [
+    "PREFER_NOT_TO_SAY",
     "AgentProfile",
     "AppError",
     "Base",
@@ -72,6 +78,8 @@ __all__ = [
     "get_settings",
     "get_trace_id",
     "new_id",
+    "normalize_profile_tag",
+    "normalize_profile_tags",
     "register_exception_handlers",
     "register_trace_middleware",
     "utcnow",
