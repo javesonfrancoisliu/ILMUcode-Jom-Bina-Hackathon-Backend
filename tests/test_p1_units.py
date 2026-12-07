@@ -337,6 +337,28 @@ async def test_public_units_list_filters_cursor_pagination_and_privacy(
             assert item["gender_policy"] == "female"
             assert item["available_from"] <= "2026-07-02"
 
+        substring_res = await client.get(
+            "/api/v1/units",
+            params={"area": "Lagoon"},
+        )
+        assert substring_res.status_code == 200
+        assert len(substring_res.json()["data"]) == 6
+
+        uni_alias_res = await client.get(
+            "/api/v1/units",
+            params={"area": "Sunway University"},
+        )
+        assert uni_alias_res.status_code == 200
+        assert len(uni_alias_res.json()["data"]) >= 6
+
+        wildcard_pct_res = await client.get("/api/v1/units", params={"area": "%"})
+        assert wildcard_pct_res.status_code == 200
+        assert wildcard_pct_res.json()["data"] == []
+
+        wildcard_under_res = await client.get("/api/v1/units", params={"area": "Lagoon_"})
+        assert wildcard_under_res.status_code == 200
+        assert wildcard_under_res.json()["data"] == []
+
         bad_cursor_res = await client.get("/api/v1/units", params={"cursor": "invalid-cursor"})
         assert bad_cursor_res.status_code == 422
         _assert_error_envelope(

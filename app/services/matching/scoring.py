@@ -139,8 +139,8 @@ def commute_minutes(profile: StudentProfileView, unit: UnitCandidate) -> int | N
     km = commute_km(profile, unit)
     if km is None:
         return None
-    # Conservative urban estimate: 25 km/h average door-to-door.
-    return max(4, round(km / 25 * 60))
+    road_km = km * 1.35
+    return max(4, round(road_km / 25 * 60))
 
 
 # ---------------------------------------------------------------------------

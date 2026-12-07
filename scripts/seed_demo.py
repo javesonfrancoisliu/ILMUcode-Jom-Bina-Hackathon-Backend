@@ -122,10 +122,21 @@ async def seed(
             email="faizal@agent.demo",
             full_name="Faizal Rahman",
             clerk_user_id=agent_clerk_sub,
+            role_locked=True,
         )
-        mei = User(id=new_id("usr"), role="agent", email="mei@agent.demo", full_name="Mei Lin")
+        mei = User(
+            id=new_id("usr"),
+            role="agent",
+            email="mei@agent.demo",
+            full_name="Mei Lin",
+            role_locked=True,
+        )
         admin = User(
-            id=new_id("usr"), role="admin", email="admin@rentaja.demo", full_name="RentAja Admin"
+            id=new_id("usr"),
+            role="admin",
+            email="admin@rentaja.demo",
+            full_name="RentAja Admin",
+            role_locked=True,
         )
         students = [
             User(
@@ -134,12 +145,43 @@ async def seed(
                 email="aina@student.demo",
                 full_name="Aina Zulkifli",
                 clerk_user_id=student_clerk_sub,
+                role_locked=True,
             ),
-            User(id=new_id("usr"), role="student", email="daniel@student.demo", full_name="Daniel Tan"),
-            User(id=new_id("usr"), role="student", email="nurul@student.demo", full_name="Nurul Izzah"),
-            User(id=new_id("usr"), role="student", email="weiming@student.demo", full_name="Wei Ming"),
-            User(id=new_id("usr"), role="student", email="priya@student.demo", full_name="Priya Nair"),
-            User(id=new_id("usr"), role="student", email="haziq@student.demo", full_name="Haziq Azman"),
+            User(
+                id=new_id("usr"),
+                role="student",
+                email="daniel@student.demo",
+                full_name="Daniel Tan",
+                role_locked=True,
+            ),
+            User(
+                id=new_id("usr"),
+                role="student",
+                email="nurul@student.demo",
+                full_name="Nurul Izzah",
+                role_locked=True,
+            ),
+            User(
+                id=new_id("usr"),
+                role="student",
+                email="weiming@student.demo",
+                full_name="Wei Ming",
+                role_locked=True,
+            ),
+            User(
+                id=new_id("usr"),
+                role="student",
+                email="priya@student.demo",
+                full_name="Priya Nair",
+                role_locked=True,
+            ),
+            User(
+                id=new_id("usr"),
+                role="student",
+                email="haziq@student.demo",
+                full_name="Haziq Azman",
+                role_locked=True,
+            ),
         ]
         session.add_all([faizal, mei, admin, *students])
         await session.flush()

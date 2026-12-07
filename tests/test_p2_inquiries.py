@@ -636,3 +636,37 @@ async def test_inquiry_messages_and_student_display_name(
         student_after = await client.get("/api/v1/inquiries", headers=student1)
         assert student_after.status_code == 200
         assert len(student_after.json()["data"][0]["messages"]) == 2
+
+        cleared_name = await client.put(
+            "/api/v1/me/profile",
+            headers=student1,
+            json={"full_name": ""},
+        )
+        assert cleared_name.status_code == 200
+        assert cleared_name.json()["full_name"] is None
+        first_cleared_ts = cleared_name.json()["updated_at"]
+
+        redundant_null = await client.put(
+            "/api/v1/me/profile",
+            headers=student1,
+            json={"full_name": None},
+        )
+        assert redundant_null.status_code == 200
+        assert redundant_null.json()["full_name"] is None
+        assert redundant_null.json()["updated_at"] == first_cleared_ts
+
+        restored_name = await client.put(
+            "/api/v1/me/profile",
+            headers=student1,
+            json={"full_name": "Amiko Two"},
+        )
+        assert restored_name.status_code == 200
+        assert restored_name.json()["full_name"] == "Amiko Two"
+
+        null_cleared = await client.put(
+            "/api/v1/me/profile",
+            headers=student1,
+            json={"full_name": None},
+        )
+        assert null_cleared.status_code == 200
+        assert null_cleared.json()["full_name"] is None

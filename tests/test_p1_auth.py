@@ -820,6 +820,7 @@ async def test_onboarding_role_selection_and_admin_claim_sync(
         assert agent_body["email"] == "onboarding.user@rentaja.demo"
         assert agent_body["status"] == "active"
         assert agent_body["role"] == "agent"
+        assert agent_body["role_locked"] is True
 
         engine_check, session_maker_check = create_engine_and_sessionmaker(
             base_settings.database_url
@@ -841,17 +842,43 @@ async def test_onboarding_role_selection_and_admin_claim_sync(
         assert idempotent_agent_res.status_code == 200
         assert idempotent_agent_res.json()["role"] == "agent"
 
-        student_res = await client.post(
+        switch_back_res = await client.post(
             "/api/v1/me/role",
             headers={"Authorization": f"Bearer {student_token}"},
             json={"role": "student"},
         )
-        assert student_res.status_code == 200
-        student_body = student_res.json()
-        assert student_body["id"] == agent_body["id"]
-        assert student_body["email"] == "onboarding.user@rentaja.demo"
-        assert student_body["status"] == "active"
-        assert student_body["role"] == "student"
+        assert switch_back_res.status_code == 403
+        _assert_error_envelope(
+            switch_back_res.json(),
+            "FORBIDDEN",
+            switch_back_res.headers.get("x-trace-id"),
+        )
+
+        fresh_student_token = _sign_token(
+            private_key,
+            sub="clerk_locked_student",
+            email="locked.student@rentaja.demo",
+        )
+        choose_student_res = await client.post(
+            "/api/v1/me/role",
+            headers={"Authorization": f"Bearer {fresh_student_token}"},
+            json={"role": "student"},
+        )
+        assert choose_student_res.status_code == 200
+        assert choose_student_res.json()["role"] == "student"
+        assert choose_student_res.json()["role_locked"] is True
+
+        escalate_res = await client.post(
+            "/api/v1/me/role",
+            headers={"Authorization": f"Bearer {fresh_student_token}"},
+            json={"role": "agent"},
+        )
+        assert escalate_res.status_code == 403
+        _assert_error_envelope(
+            escalate_res.json(),
+            "FORBIDDEN",
+            escalate_res.headers.get("x-trace-id"),
+        )
 
         admin_me_res = await client.get(
             "/api/v1/me",

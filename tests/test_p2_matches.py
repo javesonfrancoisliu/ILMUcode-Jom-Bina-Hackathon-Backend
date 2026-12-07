@@ -363,3 +363,74 @@ async def test_match_run_respects_configured_reuse_hours(
         assert second.status_code == 202
         assert second.json()["reused"] is False
         assert second.json()["run_id"] != first_id
+
+
+async def test_match_run_invalidates_cache_after_profile_or_unit_update(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clear_jwks_cache()
+    base_url = Settings().database_url
+    await _postgres_or_skip(base_url)
+    await _seed_demo(base_url)
+
+    private_key, jwks_payload = _generate_rsa_jwk_pair()
+    monkeypatch.setattr("jwt.jwks_client.PyJWKClient.fetch_data", lambda self: jwks_payload)
+    aina = _auth(private_key, "demo_student_aina")
+
+    app = create_app(settings=_app_settings(base_url))
+    async with (
+        app.router.lifespan_context(app),
+        AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client,
+    ):
+        first = await client.post(
+            "/api/v1/matches/run",
+            headers=aina,
+            json={"force_refresh": True},
+        )
+        assert first.status_code == 202
+        first_id = first.json()["run_id"]
+        assert (await client.get(f"/api/v1/matches/runs/{first_id}", headers=aina)).status_code == 200
+
+        reused = await client.post("/api/v1/matches/run", headers=aina, json={})
+        assert reused.status_code == 202
+        assert reused.json()["reused"] is True
+        assert reused.json()["run_id"] == first_id
+
+        updated = await client.put(
+            "/api/v1/me/profile",
+            headers=aina,
+            json={"university": "Sunway University"},
+        )
+        assert updated.status_code == 200
+
+        after_profile_edit = await client.post("/api/v1/matches/run", headers=aina, json={})
+        assert after_profile_edit.status_code == 202
+        assert after_profile_edit.json()["reused"] is False
+        second_id = after_profile_edit.json()["run_id"]
+        assert second_id != first_id
+        assert (await client.get(f"/api/v1/matches/runs/{second_id}", headers=aina)).status_code == 200
+
+        reused_second = await client.post("/api/v1/matches/run", headers=aina, json={})
+        assert reused_second.status_code == 202
+        assert reused_second.json()["reused"] is True
+        assert reused_second.json()["run_id"] == second_id
+
+    engine, session_maker = create_engine_and_sessionmaker(base_url)
+    try:
+        async with session_maker() as session, session.begin():
+            await session.execute(
+                update(Unit)
+                .where(Unit.status == "draft")
+                .values(status="published")
+            )
+    finally:
+        await engine.dispose()
+
+    async with (
+        app.router.lifespan_context(app),
+        AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client,
+    ):
+        after_unit_publish = await client.post("/api/v1/matches/run", headers=aina, json={})
+        assert after_unit_publish.status_code == 202
+        assert after_unit_publish.json()["reused"] is False
+        assert after_unit_publish.json()["run_id"] != second_id

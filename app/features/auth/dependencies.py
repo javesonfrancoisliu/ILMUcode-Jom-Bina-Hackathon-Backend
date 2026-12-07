@@ -63,6 +63,7 @@ async def get_current_user(
                 email=resolved_email,
                 full_name=claims.full_name,
                 status="active",
+                role_locked=claims.role != "student",
             )
             auth_db.add(user)
             try:
@@ -139,8 +140,9 @@ async def get_current_user(
                 code="FORBIDDEN",
                 message="Account is suspended.",
             )
-        if claims.role == "admin" and user.role != "admin":
+        if claims.role == "admin" and (user.role != "admin" or not user.role_locked):
             user.role = "admin"
+            user.role_locked = True
             await auth_db.commit()
             await auth_db.refresh(user)
         if claims.full_name and not (user.full_name and user.full_name.strip()):

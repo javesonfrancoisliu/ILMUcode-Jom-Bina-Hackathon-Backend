@@ -27,6 +27,7 @@ from app.features.units.schemas import (
     UnitOut,
     UnitUpdate,
 )
+from app.services.universities import load_directory
 from app.shared import AgentProfile, AppError, CursorPage, GenderPolicy, UnitStatus, User, new_id
 
 
@@ -229,6 +230,10 @@ def _apply_unit_cursor[T: tuple[object, ...]](
     return stmt.order_by(Unit.created_at.desc(), Unit.id.desc()).limit(limit + 1)
 
 
+def _escape_like(value: str) -> str:
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
 async def list_public_units(
     db: AsyncSession,
     *,
@@ -246,7 +251,24 @@ async def list_public_units(
         .where(Unit.status == "published")
     )
     if area is not None and area.strip():
-        stmt = stmt.where(func.lower(Property.area) == area.strip().lower())
+        cleaned_area = area.strip()
+        pattern = f"%{_escape_like(cleaned_area)}%"
+        area_predicates = [
+            Property.area.ilike(pattern, escape="\\"),
+            Property.public_address.ilike(pattern, escape="\\"),
+        ]
+        resolved = (await load_directory(db)).resolve(cleaned_area)
+        if resolved is not None:
+            seen_terms = {cleaned_area.lower()}
+            for alias in resolved.names():
+                alias_cleaned = alias.strip()
+                if not alias_cleaned or alias_cleaned.lower() in seen_terms:
+                    continue
+                seen_terms.add(alias_cleaned.lower())
+                uni_pattern = f"%{_escape_like(alias_cleaned)}%"
+                area_predicates.append(Property.area.ilike(uni_pattern, escape="\\"))
+                area_predicates.append(Property.public_address.ilike(uni_pattern, escape="\\"))
+        stmt = stmt.where(or_(*area_predicates))
     if max_rent_sen is not None:
         stmt = stmt.where(Unit.rent_sen <= max_rent_sen)
     if gender_policy is not None:

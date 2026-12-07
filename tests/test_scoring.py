@@ -9,6 +9,7 @@ from app.services.matching.scoring import (
     band_for,
     budget_score,
     commute_km,
+    commute_minutes,
     commute_score,
     fallback_bundles,
     rank_roommates,
@@ -258,3 +259,18 @@ def test_prefs_ignores_arbitrary_extra_keys() -> None:
     )
     assert parsed.sleep == "early"
     assert "prompt_injection" not in parsed.model_dump()
+
+
+def test_commute_minutes_applies_road_detour_factor_for_distant_areas() -> None:
+    profile = make_profile(
+        prefs=make_profile().prefs.model_copy(update={"commute_max_minutes": 25})
+    )
+    sunway = make_unit("un_sunway", lat=3.0672, lng=101.6060)
+    sri_petaling = make_unit("un_sp", area="Sri Petaling", lat=3.0550, lng=101.6980)
+
+    assert commute_minutes(profile, sunway) == 4
+    sri_petaling_mins = commute_minutes(profile, sri_petaling)
+    assert sri_petaling_mins is not None and sri_petaling_mins > 25
+    ranked_ids = {u.unit_id for u in rank_units(profile, [sunway, sri_petaling], limit=8)}
+    assert "un_sunway" in ranked_ids
+    assert "un_sp" not in ranked_ids

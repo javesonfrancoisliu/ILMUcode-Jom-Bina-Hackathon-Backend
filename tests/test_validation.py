@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from app.services.matching.scoring import fallback_bundles, rank_roommates, rank_units
 from app.services.matching.validation import (
+    backfill_bundles,
     claims_missing_amenity,
     contains_contact,
     validate_bundles,
@@ -219,3 +220,23 @@ def test_claims_missing_amenity_normalizes_and_ignores_negations() -> None:
     assert claims_missing_amenity("Washing machine included", without) is True
     assert claims_missing_amenity("No parking and not aircon", without) is False
     assert claims_missing_amenity("Without washer", without) is False
+
+
+def test_backfill_bundles_fills_partial_llm_results_without_duplicates() -> None:
+    profile, units, roommates = _context()
+    validated, _ = validate_bundles(
+        profile,
+        units,
+        roommates,
+        [_raw("un_far")],
+        max_bundles=3,
+    )
+    assert len(validated) == 1
+    filled = backfill_bundles(profile, units, roommates, validated, max_bundles=3)
+    assert len(filled) == 3
+    ids = [bundle["unit_id"] for bundle in filled]
+    assert len(set(ids)) == 3
+    assert "un_far" in ids
+    assert [bundle["score"] for bundle in filled] == sorted(
+        (bundle["score"] for bundle in filled), reverse=True
+    )

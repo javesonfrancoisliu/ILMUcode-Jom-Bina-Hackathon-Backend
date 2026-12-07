@@ -17,6 +17,7 @@ class MeOut(BaseModel):
     role: UserRole
     email: str
     status: UserStatus
+    role_locked: bool = False
 
 
 class RoleSelectIn(BaseModel):
@@ -29,6 +30,7 @@ def _to_me_out(user: User) -> MeOut:
         role=cast(UserRole, user.role),
         email=user.email,
         status=cast(UserStatus, user.status),
+        role_locked=bool(user.role_locked),
     )
 
 
@@ -66,7 +68,14 @@ async def select_my_role(
             code="FORBIDDEN",
             message="Admin role cannot be changed.",
         )
+    if db_user.role_locked and payload.role != db_user.role:
+        raise AppError(
+            status_code=403,
+            code="FORBIDDEN",
+            message="Workspace role is locked once selected.",
+        )
     db_user.role = payload.role
+    db_user.role_locked = True
     if payload.role == "agent":
         await db.execute(
             pg_insert(AgentProfile)
