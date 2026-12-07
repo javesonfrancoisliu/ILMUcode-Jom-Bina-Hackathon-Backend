@@ -180,7 +180,10 @@ async def test_geocode_search_rbac_caching_and_errors(
             200,
             json=[
                 {
-                    "display_name": "Nadayu 28, Jalan Lagoon Selatan, Bandar Sunway, Subang Jaya, Selangor, Malaysia",
+                    "display_name": (
+                        "Nadayu 28, Jalan Lagoon Selatan, Bandar Sunway, "
+                        "Subang Jaya, Selangor, Malaysia"
+                    ),
                     "lat": "3.0669123",
                     "lon": "101.6012345",
                     "address": {
