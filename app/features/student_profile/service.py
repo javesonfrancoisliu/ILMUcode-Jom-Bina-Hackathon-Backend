@@ -43,8 +43,7 @@ async def update_student_profile(
             continue
         if field == "prefs" and isinstance(value, dict):
             existing_prefs = dict(profile.prefs or {})
-            if "gender" not in value and existing_prefs.get("gender") is not None:
-                value = {**value, "gender": existing_prefs["gender"]}
+            value = {**existing_prefs, **value}
         if field == "university" and isinstance(value, str) and value:
             resolved = (await load_directory(db)).resolve(value)
             if resolved is not None:

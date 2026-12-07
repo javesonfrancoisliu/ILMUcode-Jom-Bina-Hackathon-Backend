@@ -19,6 +19,7 @@ from app.services.matching.schemas import (
     StudentProfileView,
     UnitCandidate,
 )
+from app.shared import PREFER_NOT_TO_SAY
 
 UNIT_WEIGHTS: dict[str, int] = {
     "budget": 25,
@@ -30,11 +31,12 @@ UNIT_WEIGHTS: dict[str, int] = {
 }
 
 ROOMMATE_WEIGHTS: dict[str, int] = {
-    "university": 20,
+    "university": 15,
     "budget": 25,
-    "move_in": 20,
+    "move_in": 15,
     "lease": 15,
-    "lifestyle": 20,
+    "lifestyle": 15,
+    "affinity": 15,
 }
 
 AMENITY_ALIASES: dict[str, str] = {
@@ -341,6 +343,51 @@ def _lifestyle_score(a: Prefs, b: Prefs) -> int:
     return _clamp(100 * sum(checks) / len(checks))
 
 
+def _affinity_score(a: Prefs, b: Prefs) -> int:
+    checks: list[tuple[float, float]] = []
+    langs_a = {_norm(lang) for lang in a.languages if _norm(lang)}
+    langs_b = {_norm(lang) for lang in b.languages if _norm(lang)}
+    if langs_a and langs_b:
+        shared_langs = len(langs_a & langs_b)
+        min_langs = min(len(langs_a), len(langs_b))
+        lang_score = (
+            15.0
+            if shared_langs == 0
+            else min(100.0, 65.0 + 35.0 * shared_langs / min_langs)
+        )
+        checks.append((lang_score, 0.6))
+
+    hobbies_a = {_norm(hobby) for hobby in a.hobbies if _norm(hobby)}
+    hobbies_b = {_norm(hobby) for hobby in b.hobbies if _norm(hobby)}
+    if hobbies_a and hobbies_b:
+        shared_hobbies = len(hobbies_a & hobbies_b)
+        min_hobbies = min(len(hobbies_a), len(hobbies_b))
+        hobby_score = (
+            25.0
+            if shared_hobbies == 0
+            else min(100.0, 45.0 + 55.0 * shared_hobbies / min_hobbies)
+        )
+        checks.append((hobby_score, 0.4))
+
+    if not checks:
+        base = 65.0
+    else:
+        total_weight = sum(weight for _, weight in checks)
+        base = sum(score * weight for score, weight in checks) / total_weight
+
+    nat_a = _norm(a.nationality)
+    nat_b = _norm(b.nationality)
+    same_nationality = (
+        bool(nat_a and nat_b)
+        and nat_a != PREFER_NOT_TO_SAY
+        and nat_b != PREFER_NOT_TO_SAY
+        and nat_a == nat_b
+    )
+    if same_nationality:
+        base = min(100.0, base + 8.0)
+    return _clamp(base)
+
+
 def roommate_fit(
     profile: StudentProfileView, roommate: RoommateCandidate
 ) -> tuple[int, dict[str, int]]:
@@ -351,6 +398,7 @@ def roommate_fit(
         "move_in": _move_in_score(profile.move_in_date, roommate.move_in_date),
         "lease": _lease_match_score(profile.lease_months, roommate.lease_months),
         "lifestyle": _lifestyle_score(profile.prefs, roommate.prefs),
+        "affinity": _affinity_score(profile.prefs, roommate.prefs),
     }
     total = (
         sum(breakdown[key] * ROOMMATE_WEIGHTS[key] for key in ROOMMATE_WEIGHTS) / 100
@@ -430,7 +478,27 @@ def _deterministic_why(
     parts.append(f"{unit.min_lease_months}-month minimum lease")
     if roommates:
         parts.append(f"{len(roommates)} roommate match{'es' if len(roommates) > 1 else ''}")
-    return " | ".join(parts)
+        my_langs = {_norm(lang) for lang in profile.prefs.languages}
+        shared_langs = [
+            lang
+            for roommate, _ in roommates
+            for lang in roommate.prefs.languages
+            if _norm(lang) in my_langs
+        ]
+        if shared_langs:
+            parts.append(f"shared language ({shared_langs[0]})")
+        my_hobbies = {_norm(hobby) for hobby in profile.prefs.hobbies}
+        shared_hobbies = [
+            hobby
+            for roommate, _ in roommates
+            for hobby in roommate.prefs.hobbies
+            if _norm(hobby) in my_hobbies
+        ]
+        if shared_hobbies:
+            parts.append(f"shared interest ({shared_hobbies[0]})")
+    while len(" | ".join(parts)) > 320 and len(parts) > 1:
+        parts.pop()
+    return " | ".join(parts)[:320]
 
 
 def _deterministic_tradeoffs(

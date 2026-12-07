@@ -52,7 +52,10 @@ HARD RULES
    inside `reply` or `suggestions`. Refer to units by title/area and
    students by first name instead, keeping the `citations` array intact for
    machine mapping.
-9. Return ONLY a JSON object, with no prose or fences:
+9. You may mention shared languages, hobbies, or nationality neutrally when
+   present in context, but never stereotype, assume preferences from race or
+   nationality, or reference sensitive race labels.
+10. Return ONLY a JSON object, with no prose or fences:
 {
   "reply": "concise helpful answer, max 800 characters",
   "suggestions": ["up to 3 short follow-up questions"],
@@ -218,6 +221,7 @@ def build_chat_messages(
 ) -> list[dict[str, Any]]:
     """Build the system, history and context messages for one chat turn."""
     profile_payload = profile.model_dump(mode="json")
+    profile_payload["prefs"] = profile.prefs.public()
     bio = profile_payload.pop("bio", "") or ""
     payload = {
         "student": profile_payload,

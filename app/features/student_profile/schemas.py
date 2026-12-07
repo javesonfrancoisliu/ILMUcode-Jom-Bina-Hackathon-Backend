@@ -5,6 +5,8 @@ from typing import Annotated, Any, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from app.shared import normalize_profile_tag, normalize_profile_tags
+
 
 class StudentPrefsUpdate(BaseModel):
     """Typed preference fields accepted inside student profile updates."""
@@ -23,6 +25,52 @@ class StudentPrefsUpdate(BaseModel):
     room_type: Literal["single", "master", "sharing", "middle", "shared", "any"] | None = (
         None
     )
+    nationality: str | None = Field(default=None, max_length=60)
+    race: str | None = Field(default=None, max_length=48)
+    languages: list[Annotated[str, Field(max_length=32)]] | None = Field(
+        default=None, max_length=8
+    )
+    hobbies: list[Annotated[str, Field(max_length=32)]] | None = Field(
+        default=None, max_length=10
+    )
+
+    @field_validator("nationality")
+    @classmethod
+    def normalize_nationality(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = " ".join(value.split())
+        if not cleaned:
+            return None
+        return normalize_profile_tag(
+            cleaned, max_length=60, allow_prefer_not_to_say=True
+        )
+
+    @field_validator("race")
+    @classmethod
+    def normalize_race(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = " ".join(value.split())
+        if not cleaned:
+            return None
+        return normalize_profile_tag(
+            cleaned, max_length=48, allow_prefer_not_to_say=True
+        )
+
+    @field_validator("languages")
+    @classmethod
+    def normalize_languages(cls, value: list[str] | None) -> list[str] | None:
+        if value is None:
+            return None
+        return normalize_profile_tags(value, max_items=8, max_length=32, strict=True)
+
+    @field_validator("hobbies")
+    @classmethod
+    def normalize_hobbies(cls, value: list[str] | None) -> list[str] | None:
+        if value is None:
+            return None
+        return normalize_profile_tags(value, max_items=10, max_length=32, strict=True)
 
 
 class StudentProfileOut(BaseModel):
