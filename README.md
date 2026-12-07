@@ -169,6 +169,7 @@ hours unless `force_refresh` is set.
 ### Contact requests
 
 - `POST /api/v1/units/{unit_id}/contact-request`
+- `GET /api/v1/units/{unit_id}/contact-request` (student, active reveal within cooldown)
 - `GET /api/v1/contact-requests/{request_id}` (student)
 - `GET /api/v1/agent/contact-requests` (agent inbox)
 - `POST /api/v1/agent/contact-requests/{request_id}/status`
@@ -240,6 +241,7 @@ POST   /api/v1/matches/runs/{run_id}/chat
 GET    /api/v1/matches/chat/{session_id}
 
 POST   /api/v1/units/{unit_id}/contact-request
+GET    /api/v1/units/{unit_id}/contact-request
 GET    /api/v1/contact-requests/{request_id}
 GET    /api/v1/agent/contact-requests
 POST   /api/v1/agent/contact-requests/{request_id}/status

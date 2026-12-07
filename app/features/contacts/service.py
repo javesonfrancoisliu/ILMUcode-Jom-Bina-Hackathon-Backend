@@ -210,6 +210,38 @@ async def get_contact_card(
     return _card(agent, agent_user, request)
 
 
+async def get_active_unit_contact_card(
+    db: AsyncSession,
+    *,
+    unit_id: str,
+    student_id: str,
+) -> ContactCard:
+    """Return the active contact card for a student-unit pair within cooldown."""
+    cooldown_start = utcnow() - timedelta(days=CONTACT_COOLDOWN_DAYS)
+    row = (
+        await db.execute(
+            select(ContactRequest, AgentProfile, User)
+            .join(AgentProfile, ContactRequest.agent_id == AgentProfile.user_id)
+            .join(User, User.id == AgentProfile.user_id)
+            .where(
+                ContactRequest.unit_id == unit_id,
+                ContactRequest.student_id == student_id,
+                ContactRequest.created_at >= cooldown_start,
+            )
+            .order_by(ContactRequest.created_at.desc(), ContactRequest.id.desc())
+            .limit(1)
+        )
+    ).first()
+    if row is None:
+        raise AppError(
+            status_code=404,
+            code="NOT_FOUND",
+            message="Active contact request not found.",
+        )
+    request, agent, agent_user = row
+    return _card(agent, agent_user, request)
+
+
 def _inbox_item(
     request: ContactRequest,
     unit: Unit,

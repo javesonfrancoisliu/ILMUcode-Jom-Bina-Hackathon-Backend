@@ -198,3 +198,53 @@ def test_unit_passes_filters_accepts_available_before_move_in() -> None:
     profile = make_profile(move_in_date=date(2027, 2, 1))
     unit = make_unit("un_early", available_from=date(2027, 1, 1))
     assert unit_passes_filters(profile, unit) is True
+
+
+def test_aliases_for_sleep_room_type_and_washing_machine() -> None:
+    profile = make_profile(
+        prefs=make_profile().prefs.model_copy(
+            update={
+                "sleep": "early_bird",
+                "room_type": "middle",
+                "amenities": ["washing_machine"],
+            }
+        )
+    )
+    unit = make_unit("un_alias", room_type="single", amenities=["washer"])
+    fit, breakdown = unit_fit(profile, unit)
+    assert breakdown["room_type"] == 100
+    assert breakdown["amenities"] == 100
+    assert fit > 80
+
+    sharing_profile = make_profile(
+        prefs=make_profile().prefs.model_copy(update={"room_type": "shared"})
+    )
+    sharing_unit = make_unit("un_sharing_alias", room_type="sharing")
+    assert unit_fit(sharing_profile, sharing_unit)[1]["room_type"] == 100
+
+    early_roommate = make_roommate(
+        "stu_early",
+        prefs=make_roommate().prefs.model_copy(
+            update={"sleep": "early", "room_type": "single"}
+        ),
+    )
+    late_roommate = make_roommate(
+        "stu_late",
+        prefs=make_roommate().prefs.model_copy(
+            update={"sleep": "night_owl", "room_type": "sharing"}
+        ),
+    )
+    assert roommate_fit(profile, early_roommate)[1]["lifestyle"] == 100
+    assert roommate_fit(profile, late_roommate)[1]["lifestyle"] < 100
+
+
+def test_commute_max_minutes_filters_and_penalizes_far_units() -> None:
+    profile = make_profile(
+        prefs=make_profile().prefs.model_copy(update={"commute_max_minutes": 8})
+    )
+    ids = {u.unit_id for u in rank_units(profile, unit_set(), limit=8)}
+    assert "un_close" in ids
+    assert "un_far" not in ids
+
+    far_unit = next(u for u in unit_set() if u.unit_id == "un_far")
+    assert commute_score(profile, far_unit) == 0

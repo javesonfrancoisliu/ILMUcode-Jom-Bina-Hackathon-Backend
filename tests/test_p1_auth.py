@@ -891,3 +891,92 @@ async def test_onboarding_role_selection_and_admin_claim_sync(
             "FORBIDDEN",
             admin_downgrade_res.headers.get("x-trace-id"),
         )
+
+
+async def test_email_collision_blocks_suspended_and_preserves_role(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clear_jwks_cache()
+    base_settings = Settings()
+    await _reset_and_seed_auth_users(base_settings.database_url)
+
+    private_key, jwks_payload = _generate_rsa_jwk_pair()
+    monkeypatch.setattr(
+        "jwt.jwks_client.PyJWKClient.fetch_data",
+        lambda self: jwks_payload,
+    )
+
+    engine, session_maker = create_engine_and_sessionmaker(base_settings.database_url)
+    try:
+        async with session_maker() as session, session.begin():
+            student = await session.scalar(
+                select(User).where(User.email == "student01@student.demo")
+            )
+            assert student is not None
+            student.status = "suspended"
+    finally:
+        await engine.dispose()
+
+    settings = Settings(
+        database_url=base_settings.database_url,
+        clerk_jwks_url="https://clerk.test/.well-known/jwks.json",
+        clerk_issuer="https://clerk.test",
+    )
+    app = create_app(settings=settings)
+
+    recreated_suspended_token = _sign_token(
+        private_key,
+        sub="clerk_recreated_suspended",
+        email="student01@student.demo",
+    )
+    recreated_agent_default_role_token = _sign_token(
+        private_key,
+        sub="clerk_recreated_agent_no_meta",
+        email="agent01@agent.demo",
+    )
+
+    async with (
+        app.router.lifespan_context(app),
+        AsyncClient(
+            transport=ASGITransport(app=app),
+            base_url="http://test",
+        ) as client,
+    ):
+        suspended_res = await client.get(
+            "/api/v1/me",
+            headers={"Authorization": f"Bearer {recreated_suspended_token}"},
+        )
+        assert suspended_res.status_code == 403
+        _assert_error_envelope(
+            suspended_res.json(),
+            "FORBIDDEN",
+            suspended_res.headers.get("x-trace-id"),
+        )
+
+        agent_res = await client.get(
+            "/api/v1/me",
+            headers={"Authorization": f"Bearer {recreated_agent_default_role_token}"},
+        )
+        assert agent_res.status_code == 200
+        assert agent_res.json()["role"] == "agent"
+
+    engine_check, session_maker_check = create_engine_and_sessionmaker(
+        base_settings.database_url
+    )
+    try:
+        async with session_maker_check() as session:
+            suspended_row = await session.scalar(
+                select(User).where(User.email == "student01@student.demo")
+            )
+            assert suspended_row is not None
+            assert suspended_row.status == "suspended"
+            assert suspended_row.clerk_user_id == "seed_student_01"
+
+            agent_row = await session.scalar(
+                select(User).where(User.email == "agent01@agent.demo")
+            )
+            assert agent_row is not None
+            assert agent_row.role == "agent"
+            assert agent_row.clerk_user_id == "clerk_recreated_agent_no_meta"
+    finally:
+        await engine_check.dispose()

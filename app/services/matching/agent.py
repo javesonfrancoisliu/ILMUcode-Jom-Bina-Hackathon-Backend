@@ -51,7 +51,11 @@ HARD RULES
    wording or omit the comparison. Never compare against listings that are not
    in the candidate list. The comparison_facts block is precomputed from this
    exact list; use it for any cheapest/priciest/nearest claim.
-8. Output ONLY a JSON object matching this schema, with no prose or fences:
+8. Never write raw internal IDs (`un_...`, `usr_...`, `stu_...`, `prp_...`)
+   inside human-readable prose (`why`, `tradeoffs`, `verify_next`). Refer to
+   units by title/area and roommates by first name; keep `unit_id` and
+   `roommate_ids` JSON keys intact for machine mapping.
+9. Output ONLY a JSON object matching this schema, with no prose or fences:
 {
   "bundles": [
     {

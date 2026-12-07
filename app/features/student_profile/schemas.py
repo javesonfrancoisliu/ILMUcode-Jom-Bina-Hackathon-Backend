@@ -3,7 +3,7 @@
 from datetime import date, datetime
 from typing import Any, Self
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 class StudentProfileOut(BaseModel):
@@ -36,6 +36,14 @@ class StudentProfileUpdate(BaseModel):
     phone: str | None = Field(default=None, max_length=32)
     bio: str | None = Field(default=None, max_length=2000)
     prefs: dict[str, Any] | None = None
+
+    @field_validator("matchable")
+    @classmethod
+    def reject_explicit_null_matchable(cls, value: bool | None) -> bool:
+        """Reject explicit null for non-nullable matchable."""
+        if value is None:
+            raise ValueError("matchable cannot be null")
+        return value
 
     @model_validator(mode="after")
     def check_budget_range(self) -> Self:

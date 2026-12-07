@@ -48,7 +48,11 @@ HARD RULES
    be true across this candidate pool; never compare against the whole database.
 6. If the answer is not in the context, say so briefly instead of guessing.
 7. Cite every unit you mention by unit_id in citations.
-8. Return ONLY a JSON object, with no prose or fences:
+8. Never write raw internal IDs (`un_...`, `usr_...`, `stu_...`, `prp_...`)
+   inside `reply` or `suggestions`. Refer to units by title/area and
+   students by first name instead, keeping the `citations` array intact for
+   machine mapping.
+9. Return ONLY a JSON object, with no prose or fences:
 {
   "reply": "concise helpful answer, max 800 characters",
   "suggestions": ["up to 3 short follow-up questions"],

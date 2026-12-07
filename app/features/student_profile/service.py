@@ -1,5 +1,6 @@
 """Read and update the authenticated student's profile."""
 
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.features.student_profile.schemas import StudentProfileUpdate
@@ -10,12 +11,19 @@ from app.shared import AppError, User, utcnow
 
 async def get_or_create_student_profile(db: AsyncSession, user: User) -> StudentProfile:
     """Return the student profile, creating a blank one if needed."""
-    profile = await db.get(StudentProfile, user.id)
+    user_id = user.id
+    profile = await db.get(StudentProfile, user_id)
     if profile is None:
-        profile = StudentProfile(user_id=user.id)
+        profile = StudentProfile(user_id=user_id)
         db.add(profile)
-        await db.commit()
-        await db.refresh(profile)
+        try:
+            await db.commit()
+            await db.refresh(profile)
+        except IntegrityError:
+            await db.rollback()
+            profile = await db.get(StudentProfile, user_id)
+            if profile is None:
+                raise
     return profile
 
 
@@ -28,8 +36,12 @@ async def update_student_profile(
     profile = await get_or_create_student_profile(db, user)
     changes = payload.model_dump(exclude_unset=True)
     for field, value in changes.items():
-        if field == "prefs" and value is None:
+        if field in ("prefs", "matchable") and value is None:
             continue
+        if field == "prefs" and isinstance(value, dict):
+            existing_prefs = dict(profile.prefs or {})
+            if "gender" not in value and existing_prefs.get("gender") is not None:
+                value = {**value, "gender": existing_prefs["gender"]}
         if field == "university" and isinstance(value, str) and value:
             resolved = (await load_directory(db)).resolve(value)
             if resolved is not None:

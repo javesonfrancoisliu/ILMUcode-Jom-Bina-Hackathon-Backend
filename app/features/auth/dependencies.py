@@ -84,8 +84,12 @@ async def get_current_user(
                         select(User).where(User.email == resolved_email)
                     )
                     if existing_by_email is not None:
-                        # User was deleted from Clerk and recreated with new clerk_user_id
-                        # Trust Clerk as source of truth and update the DB record
+                        if existing_by_email.status != "active":
+                            raise AppError(
+                                status_code=403,
+                                code="FORBIDDEN",
+                                message="Account is suspended.",
+                            ) from exc
                         auth_dep_logger.info(
                             "updating_clerk_user_id_for_deleted_and_recreated_user",
                             old_clerk_id=existing_by_email.clerk_user_id,
@@ -94,8 +98,8 @@ async def get_current_user(
                             user_id=existing_by_email.id,
                         )
                         existing_by_email.clerk_user_id = claims.sub
-                        existing_by_email.role = claims.role
-                        existing_by_email.status = "active"
+                        if claims.role == "admin" and existing_by_email.role != "admin":
+                            existing_by_email.role = "admin"
                         existing_by_email.email = resolved_email
                         try:
                             await auth_db.commit()
