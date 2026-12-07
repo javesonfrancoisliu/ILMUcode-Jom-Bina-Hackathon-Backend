@@ -48,12 +48,12 @@ async def publish_unit_in_tx(
         select(func.count(UnitPhoto.id)).where(UnitPhoto.unit_id == unit.id)
     )
     photos_count = int(photos_count_raw or 0)
-    if photos_count < 3:
+    if photos_count < 1:
         raise AppError(
             status_code=422,
             code="VALIDATION_ERROR",
-            message="Unit requires at least 3 photos to publish.",
-            details={"min_photos": 3, "photos_count": photos_count},
+            message="Unit requires at least 1 photo to publish.",
+            details={"min_photos": 1, "photos_count": photos_count},
         )
     if used >= listing_limit:
         raise AppError(
