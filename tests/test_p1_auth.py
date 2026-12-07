@@ -14,7 +14,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.features.auth import clear_jwks_cache, get_current_user, require_role
 from app.main import create_app
-from app.shared import Settings, User, create_engine_and_sessionmaker, get_db, new_id
+from app.shared import (
+    AgentProfile,
+    Settings,
+    User,
+    create_engine_and_sessionmaker,
+    get_db,
+    new_id,
+)
 
 
 def _generate_rsa_jwk_pair() -> tuple[rsa.RSAPrivateKey, dict[str, object]]:
@@ -740,4 +747,147 @@ async def test_placeholder_sync_collision_after_recreation(
             sync_res.json(),
             "CONFLICT",
             sync_res.headers.get("x-trace-id"),
+        )
+
+
+async def test_onboarding_role_selection_and_admin_claim_sync(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clear_jwks_cache()
+    base_settings = Settings()
+    await _reset_and_seed_auth_users(base_settings.database_url)
+
+    private_key, jwks_payload = _generate_rsa_jwk_pair()
+    monkeypatch.setattr(
+        "jwt.jwks_client.PyJWKClient.fetch_data",
+        lambda self: jwks_payload,
+    )
+
+    settings = Settings(
+        database_url=base_settings.database_url,
+        clerk_jwks_url="https://clerk.test/.well-known/jwks.json",
+        clerk_issuer="https://clerk.test",
+    )
+    app = create_app(settings=settings)
+
+    student_token = _sign_token(
+        private_key,
+        sub="clerk_onboarding_student",
+        email="onboarding.user@rentaja.demo",
+    )
+    promoted_admin_token = _sign_token(
+        private_key,
+        sub="clerk_onboarding_student",
+        email="onboarding.user@rentaja.demo",
+        public_metadata={"role": "admin"},
+    )
+
+    async with (
+        app.router.lifespan_context(app),
+        AsyncClient(
+            transport=ASGITransport(app=app),
+            base_url="http://test",
+        ) as client,
+    ):
+        unauth_res = await client.post("/api/v1/me/role", json={"role": "agent"})
+        assert unauth_res.status_code == 401
+        _assert_error_envelope(
+            unauth_res.json(),
+            "UNAUTHORIZED",
+            unauth_res.headers.get("x-trace-id"),
+        )
+
+        forbidden_role_res = await client.post(
+            "/api/v1/me/role",
+            headers={"Authorization": f"Bearer {student_token}"},
+            json={"role": "admin"},
+        )
+        assert forbidden_role_res.status_code == 422
+        _assert_error_envelope(
+            forbidden_role_res.json(),
+            "VALIDATION_ERROR",
+            forbidden_role_res.headers.get("x-trace-id"),
+        )
+
+        agent_res = await client.post(
+            "/api/v1/me/role",
+            headers={"Authorization": f"Bearer {student_token}"},
+            json={"role": "agent"},
+        )
+        assert agent_res.status_code == 200
+        agent_body = agent_res.json()
+        assert agent_body["id"].startswith("usr_")
+        assert agent_body["email"] == "onboarding.user@rentaja.demo"
+        assert agent_body["status"] == "active"
+        assert agent_body["role"] == "agent"
+
+        engine_check, session_maker_check = create_engine_and_sessionmaker(
+            base_settings.database_url
+        )
+        try:
+            async with session_maker_check() as session:
+                created_profile = await session.scalar(
+                    select(AgentProfile).where(AgentProfile.user_id == agent_body["id"])
+                )
+                assert created_profile is not None
+        finally:
+            await engine_check.dispose()
+
+        idempotent_agent_res = await client.post(
+            "/api/v1/me/role",
+            headers={"Authorization": f"Bearer {student_token}"},
+            json={"role": "agent"},
+        )
+        assert idempotent_agent_res.status_code == 200
+        assert idempotent_agent_res.json()["role"] == "agent"
+
+        student_res = await client.post(
+            "/api/v1/me/role",
+            headers={"Authorization": f"Bearer {student_token}"},
+            json={"role": "student"},
+        )
+        assert student_res.status_code == 200
+        student_body = student_res.json()
+        assert student_body["id"] == agent_body["id"]
+        assert student_body["email"] == "onboarding.user@rentaja.demo"
+        assert student_body["status"] == "active"
+        assert student_body["role"] == "student"
+
+        admin_me_res = await client.get(
+            "/api/v1/me",
+            headers={"Authorization": f"Bearer {promoted_admin_token}"},
+        )
+        assert admin_me_res.status_code == 200
+        assert admin_me_res.json()["role"] == "admin"
+
+        persisted_me_res = await client.get(
+            "/api/v1/me",
+            headers={"Authorization": f"Bearer {student_token}"},
+        )
+        assert persisted_me_res.status_code == 200
+        assert persisted_me_res.json()["role"] == "admin"
+
+        engine_admin, session_maker_admin = create_engine_and_sessionmaker(
+            base_settings.database_url
+        )
+        try:
+            async with session_maker_admin() as session:
+                admin_row = await session.scalar(
+                    select(User).where(User.id == agent_body["id"])
+                )
+                assert admin_row is not None
+                assert admin_row.role == "admin"
+        finally:
+            await engine_admin.dispose()
+
+        admin_downgrade_res = await client.post(
+            "/api/v1/me/role",
+            headers={"Authorization": f"Bearer {student_token}"},
+            json={"role": "student"},
+        )
+        assert admin_downgrade_res.status_code == 403
+        _assert_error_envelope(
+            admin_downgrade_res.json(),
+            "FORBIDDEN",
+            admin_downgrade_res.headers.get("x-trace-id"),
         )

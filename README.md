@@ -110,9 +110,11 @@ CLERK_AUDIENCE=
 - The frontend sends `Authorization: Bearer <clerk session token>`.
 
 Roles are read from `public_metadata.role` in the token (`student`, `agent`,
-`admin`), defaulting to `student`. Clerk's default session token does not include
-`public_metadata`; either customize the session token or promote the row after the
-first sign-in:
+`admin`), defaulting to `student`. New non-admin users can choose `student` or
+`agent` via `POST /api/v1/me/role` (which creates a blank `AgentProfile` for
+agents and rejects `admin`). Clerk's default session token does not include
+`public_metadata`; either customize the session token (verified `public_metadata.role == "admin"`
+syncs automatically in `get_current_user`) or promote the row after the first sign-in:
 
 ```sql
 UPDATE users SET role = 'agent' WHERE clerk_user_id = '<sub>';

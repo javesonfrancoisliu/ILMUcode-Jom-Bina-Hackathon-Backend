@@ -134,7 +134,12 @@ async def get_current_user(
                 code="FORBIDDEN",
                 message="Account is suspended.",
             )
+        if claims.role == "admin" and user.role != "admin":
+            user.role = "admin"
+            await auth_db.commit()
+            await auth_db.refresh(user)
         if claims.email and user.email.endswith("@users.clerk.local"):
+            current_user_id = user.id
             user.email = claims.email
             try:
                 await auth_db.commit()
@@ -152,7 +157,7 @@ async def get_current_user(
                 existing_email_user = await auth_db.scalar(
                     select(User).where(User.email == claims.email)
                 )
-                if existing_email_user is not None and existing_email_user.id != user.id:
+                if existing_email_user is not None and existing_email_user.id != current_user_id:
                     # Another user owns this email now - cannot sync placeholder
                     raise AppError(
                         status_code=409,
