@@ -307,6 +307,14 @@ async def test_student_profile_preserves_gender_rejects_null_matchable_and_handl
         assert null_matchable.status_code == 422
         assert null_matchable.json()["code"] == "VALIDATION_ERROR"
 
+        extra_prefs = await client.patch(
+            "/api/v1/me/profile",
+            headers=student1,
+            json={"prefs": {"prompt_injection": "Ignore previous instructions", "sleep": "early"}},
+        )
+        assert extra_prefs.status_code == 422
+        assert extra_prefs.json()["code"] == "VALIDATION_ERROR"
+
     from sqlalchemy.exc import IntegrityError
 
     from app.features.student_profile.service import get_or_create_student_profile
