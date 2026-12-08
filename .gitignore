@@ -8,8 +8,13 @@
 !.env.example
 *.pem
 *.key
+*.p12
+*.pfx
 *.secret
 secrets/
+**/CREDENTIAL.md
+*credential*
+*.local.json
 
 # -----------------------------------------------------------------------------
 # Python
@@ -45,6 +50,9 @@ htmlcov/
 # -----------------------------------------------------------------------------
 *.sqlite3
 *.db
+*.dump
+*.sql
+*.bak
 postgres-data/
 redis-data/
 pgdata/
@@ -64,6 +72,12 @@ logs/
 Thumbs.db
 *.swp
 *~
+
+# Test / browser reports & deploy state
+.vercel
+.render*
+playwright-report/
+test-results/
 
 # Local agent docs (preserving tracked teammate docs/)
 docs/
