@@ -1,254 +1,203 @@
-# RentAja Backend
+# Rent Aja - Backend API
 
-Backend service for the RentAja student-housing marketplace.
+> Malaysia's first AI-powered agentic matching platform for compatible student housemates and verified accommodation.
 
-This repository holds the **API and backend implementation**. The product docs and
-frontend live in the main repo:
-[javesonfrancoisliu/ILMUcode-Jom-Bina-Hackathon](https://github.com/javesonfrancoisliu/ILMUcode-Jom-Bina-Hackathon).
+- **Frontend Repository:** [ILMUcode-Jom-Bina-Hackathon-Frontend](https://github.com/javesonfrancoisliu/ILMUcode-Jom-Bina-Hackathon-Frontend)
+- **Backend Repository:** [ILMUcode-Jom-Bina-Hackathon-Backend](https://github.com/javesonfrancoisliu/ILMUcode-Jom-Bina-Hackathon-Backend)
+- **Live Web App:** [rentaja-web.vercel.app](https://rentaja-web.vercel.app)
 
-## Documentation
+---
 
-| Doc | What it covers |
-|---|---|
-| [`docs/backend-architecture.md`](docs/backend-architecture.md) | Stack, folder layout, request pipeline, quota/contact/matching services, data model, local setup, env vars, deploy |
-| [`docs/3-Day-Build-Plan.md`](docs/3-Day-Build-Plan.md) | Three-day build plan, backend gates, feature allocation and checkpoints |
-| [`docs/RentAja-Tech-and-Wireframes.md`](docs/RentAja-Tech-and-Wireframes.md) | Full product/tech reference and wireframes |
-| [`docs/RentAja-Product-Documentation.md`](docs/RentAja-Product-Documentation.md) | Product overview and scope |
+## About Rent Aja
 
-## Stack
+**Rent Aja** is Malaysia's first AI-powered agentic matching platform designed to help students find compatible housemates and secure suitable accommodation together.
 
-FastAPI 0.115.x · Python 3.12 · SQLAlchemy 2.0 + Alembic · PostgreSQL 16 ·
-Clerk JWT · ILMU API (DeepSeek fallback) · Resend (optional) · Stripe (deferred) · Render
+With over **1.26 million** students across universities, polytechnics, and community colleges, and an estimated **47.1%** experiencing roommate conflicts, nearly **590,000** students face challenges in finding a compatible living environment. Rent Aja addresses this problem by intelligently analyzing lifestyle preferences, budgets, living habits, location requirements, and housing needs to match students with like-minded housemates and accommodation that best fits their collective preferences. By reducing compatibility issues and minimizing the risk of unsuitable housing choices, Rent Aja creates a smarter, more reliable, and stress-free student housing experience, helping students find not just a room, but the right people to live with.
 
-## Quick start
+Rent Aja provides a comprehensive ecosystem for both students and property agents through a wide range of intelligent features:
+- **Secure Auth & Role Isolation:** Clerk RS256 JWKS verification (`student`, `agent`, `admin`) with server-side role locking (`POST /api/v1/me/role`) and ownership checks (`404` on non-owner mutations).
+- **Privacy-First Profiles & Affinity:** Student profiles (`GET/PUT/PATCH /api/v1/me/profile`), normalized Malaysian campus lookup (`GET /api/v1/universities`), lifestyle habits, languages, hobbies, nationality, and optional background affinity (`race` is redacted before public responses or LLM prompts via `Prefs.public()`).
+- **AI Match Studio & Explanations:** Agentic bundle generation (`POST /api/v1/matches/run`) pairing scored units with compatible roommates, structured fact verification to block fabricated prices or contact leaks, deterministic rules-only fallback, and multi-turn contextual match chat (`POST /api/v1/matches/runs/{run_id}/chat`).
+- **Unit-Scoped Roommate Discovery:** Authenticated students browsing any published room can rank compatible housemates for that specific unit (`GET /api/v1/units/{unit_id}/roommates`).
+- **Inquiries, Quotes & Contact Reveal Controls:** Direct student-agent inquiry threads (`/api/v1/inquiries`), agent quote issuance under transactional credit locks (`402 QUOTE_LIMIT_REACHED`), consent-gated contact card reveals with a 30-day cooldown and daily request limits (`Cache-Control: no-store`), and best-effort Resend email notifications.
+- **Agent Listings & Admin Governance:** Property/unit CRUD, OpenStreetMap/Photon geocoding, concurrency-safe publish quota locks (`pg_advisory_xact_lock`, `402 LISTING_LIMIT_REACHED`), REN agent verification queue, and listing moderation (`/api/v1/admin/*`).
 
-Prerequisites: Python 3.12 and Docker Desktop.
+---
+
+## Tech Stack (Hackathon MVP)
+
+| Layer | Technology | Notes |
+|---|---|---|
+| **Runtime & Framework** | Python 3.12+ (tested on 3.14), FastAPI (`>=0.115`), Uvicorn | Vertical feature modules under `app/features/` + `app/shared/` |
+| **ORM & Database** | SQLAlchemy 2.0 (`AsyncSession`), `psycopg` v3, Alembic (`>=1.13`), PostgreSQL 16 | Integer `sen` currency, UTC timestamps, `pg_advisory_xact_lock` for quotas |
+| **Authentication** | Clerk JWKS (`PyJWT[crypto]` RS256 Bearer tokens) | Cookie-free cross-origin JWT auth with server-side RBAC |
+| **AI & Matching Engine** | OpenAI SDK -> **ILMU (`ilmu-glm-5.3`)** primary, **DeepSeek (`deepseek-chat`)** fallback | Deterministic scoring rubric + validation guardrail + rules-only fallback |
+| **Geocoding & Email** | Nominatim + Photon fallback, Resend API (optional) | Campus-aware commute scoring and non-blocking agent email alerts |
+| **Quality & Hosting** | `pytest` (140 tests), `ruff`, `mypy`, GitHub Actions, Render Web Service + Managed Postgres | Pairs with Next.js 15 frontend deployed on Vercel |
+
+---
+
+## Production Architecture & Scalability Roadmap
+
+Today's hackathon MVP runs cleanly on Render (FastAPI) + Managed PostgreSQL + Vercel (Next.js) for fast iteration. For full production scale and multi-region resilience, Rent Aja is architected to transition onto a **fully serverless AWS stack**:
+
+```mermaid
+flowchart LR
+    Users["Students, Agents & Admins"] -->|"HTTPS"| CF["Amazon CloudFront + WAF"]
+    CF -->|"Static UI & Photos (OAC)"| S3["Amazon S3 Buckets"]
+    Users -->|"OIDC / Campus SSO"| Cognito["Amazon Cognito User Pools"]
+    CF -->|"REST API + JWT Authorizer"| APIGW["Amazon API Gateway"]
+    APIGW -->|"Sync Handlers"| Lambda["AWS Lambda (FastAPI / Domain Handlers)"]
+    Lambda -->|"Single-Table / GSI + TransactWriteItems"| DDB[("Amazon DynamoDB")]
+    Lambda -->|"Async Match Queue"| SQS["Amazon SQS"]
+    SQS -->|"Match Worker"| Worker["AWS Lambda + Amazon Bedrock (Claude / Nova + Guardrails)"]
+```
+
+### MVP to Production AWS Serverless Mapping
+
+| Capability | Hackathon MVP | Production AWS Serverless | Production Benefit |
+|---|---|---|---|
+| **Web Edge & Assets** | Vercel + Cloudinary | **Amazon CloudFront + S3 (OAC)** + AWS WAF | Global edge caching, presigned uploads, zero origin exposure |
+| **Authentication** | Clerk RS256 JWKS | **Amazon Cognito** (User Pools + Groups + SAML/OIDC) | Native API Gateway JWT authorizer + `.edu` campus SSO federation |
+| **Compute & API** | Render Web Service | **API Gateway + AWS Lambda** (+ **SQS** for long match runs) | Zero idle server cost, automatic intake burst scaling, avoids 29s sync timeout |
+| **Primary Data & Quotas** | PostgreSQL 16 + `pg_advisory_xact_lock` | **Amazon DynamoDB** (`TransactWriteItems` + GSIs) | Single-digit ms reads, atomic conditional quota enforcement, On-Demand scaling |
+| **AI Inference & Safety** | External LLM HTTP APIs | **Amazon Bedrock** + Bedrock Guardrails | IAM-authenticated inference, regional data residency, built-in PII/leak guardrails |
+
+### Expansion Stages: Campus -> City -> Region -> Worldwide
+
+1. **Stage 1 - Single Campus Pilot (Live MVP):** Curated Malaysian campus directory (`universities` catalog with coordinates), deterministic + LLM bundle matching, verified REN agent onboarding, live on Vercel + Render + Managed Postgres.
+2. **Stage 2 - Multi-Campus & Citywide Expansion (Malaysia):** Partition DynamoDB keys by `CITY#<id>` and `CAMPUS#<id>` with GSIs for budget, gender policy, and availability filters; onboard `.edu.my` university SSO through Cognito; offload photo bursts directly to S3 presigned URLs behind CloudFront.
+3. **Stage 3 - Regional Southeast Asia Scale:** Support localized currencies, lease norms, and cross-border student workflows with region-scoped Amazon Bedrock models, Bedrock Guardrails for PDPA privacy compliance, and SQS/Step Functions async match pipelines.
+4. **Stage 4 - Worldwide Multi-Region Scale:** Enable **DynamoDB Global Tables** (`ap-southeast-1`, `eu-west-1`, `us-east-1`), Route 53 latency-based DNS routing, CloudFront global edge caching, and regional Bedrock endpoints for low-latency matching and strict local data residency worldwide.
+
+---
+
+## Repository Structure
+
+```text
+app/
+  main.py                 FastAPI factory, origin allowlist, trace middleware, router wiring
+  shared/                 Settings, AsyncSession DB engine, error envelope, normalization, logging
+  models/                 SQLAlchemy models and Alembic metadata
+  features/
+    auth/                 Clerk JWKS verification, /me, and server-side role lock
+    health/               Health probe (/healthz) and public marketplace stats
+    units/                Properties, units CRUD, photos, unit-scoped roommate ranking, agent dashboard
+    agent_profile/        Agent REN profile and consent-gated contact channel toggles
+    student_profile/      Student onboarding profile, affinity fields, and visibility
+    universities/         Public Malaysian university directory (?q=, ?type=)
+    geocode/              Nominatim + Photon location search and reverse lookup
+    matches/              Match runs, async polling, bundles, ownership
+    chat/                 Contextual match chat sessions and grounded responses
+    contacts/             Contact reveal gating, 30-day cooldown, daily caps, agent inbox
+    inquiries/            Student-agent inquiries, reply messages, quotes, credit ledger
+    quota/                Concurrency-locked publish checks (402 quota enforcement)
+    billing/              Plan allowance summary endpoint
+    admin/                REN agent verification queue and listing moderation
+  services/
+    matching/             Deterministic rubric, unit-roommate ranker, LLM agent, fact validator, chat
+    universities/         Canonical campus catalog and idempotent directory seeding
+alembic/versions/         Database migrations (0001_initial through 0009_user_role_locked)
+scripts/                  Local dev server, idempotent demo seed, quality gate script
+tests/                    Unit, HTTP, DB, schema, and golden-set test suites
+```
+
+---
+
+## Quick Start
+
+Prerequisites: Python 3.12+ and Docker Desktop (for local PostgreSQL 16).
+
+### macOS / Linux
+
+```bash
+docker compose up -d postgres
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+cp .env.example .env
+# configure .env (see Environment below)
+.venv/bin/python -m alembic upgrade head
+.venv/bin/python -m scripts.seed_demo
+.venv/bin/uvicorn app.main:app --reload --port 8000
+```
+
+### Windows (PowerShell)
 
 ```powershell
-# 1. Postgres
 docker compose up -d postgres
-
-# 2. Python environment
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
-
-# 3. Configuration
 Copy-Item .env.example .env
-# edit .env (see "Environment" below)
-
-# 4. Schema and demo data
+# configure .env (see Environment below)
 .\.venv\Scripts\python.exe -m alembic upgrade head
 .\.venv\Scripts\python.exe -m scripts.seed_demo
-
-# 5. API
 .\.venv\Scripts\python.exe -m scripts.dev_server
 ```
 
-API docs: <http://localhost:8000/docs>
+Open interactive OpenAPI docs at [http://localhost:8000/docs](http://localhost:8000/docs).
 
-On Linux/macOS, use `uvicorn app.main:app --reload --port 8000` instead of
-`scripts.dev_server`. On Windows, `scripts.dev_server` is required because
-psycopg's async driver cannot run on the default `ProactorEventLoop`.
+---
 
-## Environment
+## Environment Variables
 
-`.env` is git-ignored. `.env.example` is committed and must stay secret-free.
+`.env` is git-ignored; only the secret-free [`.env.example`](.env.example) template is committed.
 
 | Variable | Required | Purpose |
 |---|---|---|
-| `DATABASE_URL` | yes | Postgres URL; the app adds `+psycopg` if omitted |
-| `ILMU_API_KEY` | for AI | Enables primary ILMU rerank/chat paths (`ilmu-glm-5.3`); falls back to DeepSeek/rules |
-| `ILMU_BASE_URL` | no | Primary ILMU OpenAI-compatible URL (default `https://api.ilmu.ai/v1`) |
-| `ILMU_MODEL` | no | Primary ILMU model (default `ilmu-glm-5.3`) |
-| `DEEPSEEK_API_KEY` | fallback | Optional DeepSeek fallback when ILMU is unset/unavailable; empty means rules-only |
+| `DATABASE_URL` | yes | PostgreSQL connection URL (async `+psycopg` added automatically if omitted) |
 | `CLERK_JWKS_URL` | for auth | Clerk Frontend API URL + `/.well-known/jwks.json` |
-| `CLERK_ISSUER` | for auth | Clerk Frontend API URL, no trailing slash |
-| `CLERK_AUDIENCE` | no | Optional token audience; blank skips `aud` verification |
-| `CORS_ORIGINS` | for frontend | Comma-separated or JSON array of frontend origins |
-| `RESEND_API_KEY` | no | Enables contact-request emails; empty skips email |
-| `NOTIFICATION_FROM_EMAIL` | no | Sender address on a Resend-verified domain |
-| `APP_ENV` | no | `local` (default), `test`, `production` |
-| `FREE_LISTING_LIMIT` | no | Free listing quota (default `5`) |
-| `FREE_QUOTE_ALLOWANCE` | no | Free-plan monthly quote allowance (default `10`) |
-| `DAILY_CONTACT_LIMIT` | no | Max contact requests per student in 24h (default `10`) |
-| `MATCH_*` | no | Matching timeouts, tool calls, top units/roommates, bundle cap, reuse hours |
-| `CHAT_*` | no | Chat timeout, history size, reply cap, message cap, token cap |
-| `NOMINATIM_BASE_URL` | no | Geocoding endpoint base URL (default `https://nominatim.openstreetmap.org`) |
-| `NOMINATIM_USER_AGENT` | no | User-Agent sent to Nominatim (`RentAja/1.0 (...)`) |
+| `CLERK_ISSUER` | for auth | Clerk Frontend API URL (without trailing slash) |
+| `CLERK_AUDIENCE` | no | Optional JWT `aud` claim check |
+| `CORS_ORIGINS` | for frontend | Comma-separated or JSON array of allowed browser origins |
+| `ILMU_API_KEY` | for AI | Primary ILMU OpenAI-compatible API key (`ilmu-glm-5.3`) |
+| `ILMU_BASE_URL` | no | Primary ILMU base URL (default `https://api.ilmu.ai/v1`) |
+| `ILMU_MODEL` | no | Primary ILMU model identifier |
+| `DEEPSEEK_API_KEY` | fallback | Optional DeepSeek fallback when ILMU is unavailable |
+| `MATCH_AGENT_ENABLED` | no | Set `false` to run purely on deterministic scoring rules (`default: true`) |
+| `RESEND_API_KEY` | no | Optional Resend key for agent contact-request email alerts |
+| `NOTIFICATION_FROM_EMAIL` | no | Verified Resend sender identity |
+| `FREE_LISTING_LIMIT` | no | Published unit quota on free tier (`default: 5`) |
+| `FREE_QUOTE_ALLOWANCE` | no | Lifetime free quote credits (`default: 10`) |
+| `DAILY_CONTACT_LIMIT` | no | Max student contact reveals per 24h (`default: 10`) |
+| `NOMINATIM_BASE_URL` / `PHOTON_BASE_URL` | no | Geocoding endpoints for listing locations |
 
-Matching, chat, quota, and geocoding defaults (safe to omit unless tuning):
+---
 
-```dotenv
-APP_ENV=local
-FREE_QUOTE_ALLOWANCE=10
-DAILY_CONTACT_LIMIT=10
+## Matching Engine & Guardrails
 
-MATCH_AGENT_ENABLED=true
-MATCH_TIMEOUT_SECONDS=45
-MATCH_MAX_TOOL_CALLS=6
-MATCH_TOP_UNITS=8
-MATCH_TOP_ROOMMATES=12
-MATCH_MAX_BUNDLES=3
-MATCH_REUSE_HOURS=24
+- **Unit rubric (`UNIT_WEIGHTS`):** Budget `25`, Commute `20`, Amenities `20`, Lease `15`, Trust `10`, Room Type `10`.
+- **Roommate rubric (`ROOMMATE_WEIGHTS`):** University `15`, Budget `25`, Move-in Date `15`, Lease `15`, Lifestyle `15`, Affinity `15`.
+- **Bundle composition:** `0.7 * unit_fit + 0.3 * roommate_fit` (`strong >= 80`, `good >= 65`).
+- **Privacy & fact validation:** `race` is normalized with `prefer_not_to_say` support, never returned in public/unit-roommate APIs, and never forwarded to LLM prompts. Fact-checkers strip unverified citations, superlatives, invented prices, or contact leaks and substitute safe deterministic explanations when needed.
 
-CHAT_TIMEOUT_SECONDS=30
-CHAT_MAX_TOOL_CALLS=3
-CHAT_MAX_HISTORY=12
-CHAT_MAX_REPLY_CHARS=800
-CHAT_MAX_MESSAGES_PER_SESSION=50
-CHAT_MAX_TOKENS=900
+---
 
-NOMINATIM_BASE_URL=https://nominatim.openstreetmap.org
-NOMINATIM_USER_AGENT=RentAja/1.0 (+https://rentaja-web.vercel.app)
-PHOTON_BASE_URL=https://photon.komoot.io
-SEED_IMAGE_BASE_URL=https://rentaja-web.vercel.app/seed
-```
-
-Restart the API after editing `.env`; settings are cached in-process.
-
-## Clerk auth
-
-The backend verifies Clerk session JWTs with Clerk's public JWKS.
-
-```dotenv
-CLERK_JWKS_URL=https://your-instance.clerk.accounts.dev/.well-known/jwks.json
-CLERK_ISSUER=https://your-instance.clerk.accounts.dev
-CLERK_AUDIENCE=
-```
-
-- `CLERK_JWKS_URL` is the Frontend API URL plus `/.well-known/jwks.json`.
-- `CLERK_ISSUER` is the Frontend API URL, without the JWKS path or a trailing slash.
-- `CLERK_AUDIENCE` is optional. Leave it blank unless your tokens carry an `aud`.
-- The frontend sends `Authorization: Bearer <clerk session token>`.
-
-Roles are read from `public_metadata.role` in the token (`student`, `agent`,
-`admin`), defaulting to `student`. New non-admin users can choose `student` or
-`agent` via `POST /api/v1/me/role` (which creates a blank `AgentProfile` for
-agents and rejects `admin`). Clerk's default session token does not include
-`public_metadata`; either customize the session token (verified `public_metadata.role == "admin"`
-syncs automatically in `get_current_user`) or promote the row after the first sign-in:
-
-```sql
-UPDATE users SET role = 'agent' WHERE clerk_user_id = '<sub>';
-```
-
-To attach the seeded demo accounts to real Clerk users:
-
-```powershell
-.\.venv\Scripts\python.exe -m scripts.seed_demo `
-  --student-clerk-sub "<student sub>" `
-  --agent-clerk-sub "<agent sub>"
-```
-
-## Demo data
-
-`scripts/seed_demo.py` is idempotent and creates a demo world with:
-
-- 9 users: 2 agents, 1 admin, 6 students
-- 4 properties, 11 units, 30 photos
-- A complete Sunway student (`aina@student.demo`) plus roommate candidates
-- Published, draft, late, gender-mismatched and over-budget units
-
-```powershell
-.\.venv\Scripts\python.exe -m scripts.seed_demo
-```
-
-## Features
-
-### Student and agent profiles
-
-- `GET/PUT/PATCH /api/v1/me/profile`
-- `PATCH /api/v1/me/profile/visibility`
-- `GET/PUT/PATCH /api/v1/me/agent-profile`
-- `GET /api/v1/universities` (public Malaysian university directory supporting `?q=` and `?type=`)
-
-Profiles hold university, budget range, move-in date, lease length, preferences,
-bio, phone and channel opt-ins. Matching resolves campus coordinates from the
-DB `universities` table (`0006_universities`), normalizing short codes and aliases. Budget ordering is validated on the merged
-profile.
-
-### Matching
-
-- `POST /api/v1/matches/run` → `202 {run_id}`
-- `GET /api/v1/matches/runs/{run_id}` → status, steps, bundles, `missing_info`
-- `GET /api/v1/matches/{bundle_id}`
-
-Pipeline: load profile → hard filters → deterministic rubric → ILMU rerank
-(automatic DeepSeek fallback) and explanation → validation/fact-check → persist. Rules-only mode still works
-with `MATCH_AGENT_ENABLED=false` or no configured LLM key. Recent runs are reused for 24
-hours unless `force_refresh` is set.
-
-### Contact requests
-
-- `POST /api/v1/units/{unit_id}/contact-request`
-- `GET /api/v1/units/{unit_id}/contact-request` (student, active reveal within cooldown)
-- `GET /api/v1/contact-requests/{request_id}` (student)
-- `GET /api/v1/agent/contact-requests` (agent inbox)
-- `POST /api/v1/agent/contact-requests/{request_id}/status`
-
-Reveal is server-side and per-channel opt-in. Rules: published units only, agent
-contact enabled, 30-day student–unit cooldown, 10 requests/day, and
-`Cache-Control: no-store`.
-
-### Inquiries, quotes and credits
-
-- `POST /api/v1/inquiries` (student)
-- `GET /api/v1/agent/inquiries` (agent)
-- `GET /api/v1/agent/quota`
-- `POST /api/v1/inquiries/{inquiry_id}/quotes`
-
-One active inquiry per student–unit pair. Sending a quote appends a `-1`
-`credit_entries` row under a per-agent advisory lock. An exhausted balance returns
-`402 QUOTE_LIMIT_REACHED`. Credits are currently lifetime; billing is deferred.
-
-### Multi-turn chat
-
-- `POST /api/v1/matches/runs/{run_id}/chat`
-- `GET /api/v1/matches/chat/{session_id}`
-
-The run snapshots its ranked units, roommates and bundles. Each chat session
-copies that snapshot and remembers it across turns. The assistant only sees the
-snapshot and safe fields (no contact data), uses the same scoped tools as the
-matcher, and returns `{session_id, reply, suggestions, citations, fallback}`.
-Unknown citations are dropped; contact leaks and invented prices are replaced
-with safe fallback copy.
-
-```json
-{
-  "message": "Why is the top unit a good fit?",
-  "session_id": null
-}
-```
-
-The first turn omits `session_id`; later turns send the returned id.
-
-### Notifications
-
-If `RESEND_API_KEY` is set, a new contact request emails the agent. Notification
-is best-effort and never fails the request; without a key, emails are skipped.
-
-## API summary
+## API Overview
 
 ```text
 GET    /healthz
 GET    /api/v1/stats/public
+GET    /api/v1/universities
+GET    /api/v1/geocode/search
+GET    /api/v1/geocode/reverse
+
 GET    /api/v1/me
-GET    /api/v1/me/profile
-PUT    /api/v1/me/profile
-PATCH  /api/v1/me/profile
+POST   /api/v1/me/role
+GET/PUT/PATCH /api/v1/me/profile
 PATCH  /api/v1/me/profile/visibility
-GET    /api/v1/me/agent-profile
-PUT    /api/v1/me/agent-profile
-PATCH  /api/v1/me/agent-profile
+GET/PUT/PATCH /api/v1/me/agent-profile
 
 GET    /api/v1/units
 GET    /api/v1/units/{unit_id}
+GET    /api/v1/units/{unit_id}/roommates
 POST   /api/v1/properties
 PATCH  /api/v1/properties/{property_id}
 POST   /api/v1/units
 PATCH  /api/v1/units/{unit_id}
-GET    /api/v1/geocode/search
+POST   /api/v1/units/{unit_id}/photos
+POST   /api/v1/units/{unit_id}/publish
 GET    /api/v1/agent/units
 GET    /api/v1/agent/dashboard
 
@@ -258,111 +207,35 @@ GET    /api/v1/matches/{bundle_id}
 POST   /api/v1/matches/runs/{run_id}/chat
 GET    /api/v1/matches/chat/{session_id}
 
-POST   /api/v1/units/{unit_id}/contact-request
-GET    /api/v1/units/{unit_id}/contact-request
+POST/GET /api/v1/units/{unit_id}/contact-request
 GET    /api/v1/contact-requests/{request_id}
 GET    /api/v1/agent/contact-requests
 POST   /api/v1/agent/contact-requests/{request_id}/status
 
-POST   /api/v1/inquiries
+GET/POST /api/v1/inquiries
+POST   /api/v1/inquiries/{inquiry_id}/messages
+POST   /api/v1/inquiries/{inquiry_id}/quotes
 GET    /api/v1/agent/inquiries
 GET    /api/v1/agent/quota
-POST   /api/v1/inquiries/{inquiry_id}/quotes
+GET    /api/v1/billing/plan
+
+GET/PATCH /api/v1/admin/verifications
+GET/PATCH /api/v1/admin/listings
 ```
 
-P1 listing CRUD, publish/quota, admin verification/moderation and billing plan
-routes remain under `/api/v1` as before.
+---
 
-## Data model and migrations
+## Testing & Quality Gates
 
-Latest head: `0007_university_coords`.
+```bash
+# Run full lint, type-check, and pytest suite (Linux / macOS)
+./scripts/check.sh
 
-| Revision | Adds |
-|---|---|
-| `0001_initial` | users, profiles, properties, units, photos, match runs/bundles |
-| `0002_contact_requests` | contact requests |
-| `0003_inquiries_credits` | plans, subscriptions, credit ledger, inquiries, quotes |
-| `0004_match_diagnostics` | internal fallback/warning/rewrite diagnostics |
-| `0005_chat_sessions` | run context snapshot, chat sessions and messages |
-| `0006_universities` | Malaysian universities directory table and initial seed |
-| `0007_university_coords` | idempotent backfill of campus coordinates for all catalog universities |
-
-`0001` uses `Base.metadata.create_all`; later revisions use guarded DDL so they
-work on both fresh and existing databases.
-
-## Matching and validation
-
-- Unit weights: budget 25, commute 20, amenities 20, lease 15, trust 10, room type 10.
-- Roommate weights: university 20, budget 25, move-in 20, lease 15, lifestyle 20.
-- Bundle score: `0.7 × unit_fit + 0.3 × roommate_fit`; bands: strong ≥ 80, good ≥ 65.
-- Hard filters: published units only, budget, lease, move-in window, gender policy;
-  same-university roommates with budget overlap and close dates.
-- The model never sets final scores. It receives a precomputed comparison-facts
-  block (min/max rent, cheapest/priciest/nearest, upfront cost) plus
-  server-computed commute/room-type data.
-- Validation rejects contact leaks, missing amenities, false price/distance
-  superlatives and malformed output; unsafe prose is replaced with deterministic copy.
-- If the model is unavailable, the rules-only fallback still returns up to 3 bundles.
-
-## Testing and quality gates
-
-```powershell
-# all tests (DB tests need Postgres; conftest handles the Windows event loop)
-.\.venv\Scripts\python.exe -m pytest -q
-
-# lint and types
-.\.venv\Scripts\python.exe -m ruff check app/shared app/features app/services/matching app/main.py
-.\.venv\Scripts\python.exe -m mypy --follow-imports=silent app/shared app/features app/services/matching app/main.py
-
-# schema drift
-.\.venv\Scripts\python.exe -m alembic check
+# Or run individual tools
+.venv/bin/ruff check app tests scripts
+.venv/bin/mypy --follow-imports=silent app/shared app/features app/services/matching app/services/universities app/main.py
+.venv/bin/pytest -q
+.venv/bin/alembic check
 ```
 
-The suite currently covers **87 tests**. `scripts/check.sh` is the bash gate for
-Linux/macOS; the GitHub workflow is manual (`workflow_dispatch`).
-
-## Known limitations
-
-- **Billing/Stripe is deferred.** `GET /billing/plan` is still a stub; checkout,
-  quote packs and webhooks are not implemented. `STRIPE_*` keys are ignored.
-- **Chat is non-streaming.** Each turn returns a complete JSON reply; SSE/WebSocket
-  can be added later.
-- **Stretch flows are cut:** quote acceptance, roommate intros and saved units.
-- **CI is manual-only.**
-- Real Clerk-authenticated smoke testing requires a frontend session token; the
-  test suite mints its own JWTs.
-- Resend requires a verified sender domain; without it, notifications are skipped.
-
-## Project layout
-
-```text
-app/
-  main.py                 FastAPI factory, middleware, router wiring
-  shared/                 settings, DB session, errors, logging, pagination, models
-  models/                 SQLAlchemy models and Alembic metadata
-  features/
-    auth/                 Clerk JWT verification and user provisioning
-    health/               health and public stats
-    units/                listings, photos, publish, quota, agent dashboard
-    agent_profile/        agent profile and channel toggles
-    student_profile/      student onboarding profile
-    matches/              match runs, polling, bundles, ownership
-    chat/                 multi-turn chat sessions and messages
-    contacts/             contact reveal, cooldown/caps, agent inbox
-    inquiries/            inquiries, quotes, credit ledger, quota
-    billing/              P1 billing stub (deferred)
-    admin/                verification and listing moderation
-  services/matching/      scoring, LLM agent, tools, validation, chat
-alembic/                  migrations
-scripts/                  dev server, demo seed, check.sh
-tests/                    P1 + P2 unit, HTTP, DB and golden-set tests
-```
-
-## Rules
-
-- Bearer JWT only — no cookies.
-- Money is integer **sen** in every payload.
-- Contact fields are only returned by the contact-request flow.
-- Quota/credit violations return `402`.
-- `MATCH_AGENT_ENABLED=false` must still complete a match run.
-- Student/agent ownership is enforced on every run, session and inbox query.
+The automated test suite covers **140 tests** across unit scoring, schema validation, auth/RBAC isolation, quota locks, contact cooldowns, matching fallbacks, unit roommate ranking, and HTTP routes.
